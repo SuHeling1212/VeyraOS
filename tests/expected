@@ -1,0 +1,10 @@
+K1 VeyraOS EL1
+K2 page isolation
+K3 object registry
+K4 object grants
+K5 timer IRQ
+EL0 output authorized
+K6 preemptive scheduler
+K7 shared mailbox
+K8 UART ready
+K9 object space

@@ -1,0 +1,43 @@
+import "objects.vir"
+class Frame {
+    private handle=0
+    init() { this.handle=Pages.allocate(); assert(this.handle!=0) }
+    func attach(task) { return Pages.map(task,1,this.handle) }
+    func detach(task) { return Pages.unmap(task,1) }
+    func close() {
+        assert(Pages.free(this.handle))
+        this.handle=0
+    }
+}
+
+// A single read/write page for cooperating peers. No data is shared with other tasks.
+class Channel {
+    private frame=new Frame()
+    private policy=null(Policy)
+    private peers=array.empty(Resource)
+    private contexts=[]
+    init(policy) {
+        this.policy=policy
+    }
+    func grant(owner,actor) { return this.policy.set(owner,actor,2) }
+    func attach(actor,context) {
+        if not this.policy.allows(actor,2) { return false }
+        if array.contains(this.peers,actor) { return false }
+        if not this.frame.attach(context) { return false }
+        this.peers=array.append(this.peers,actor)
+        this.contexts=array.append(this.contexts,context)
+        return true
+    }
+    func revoke(owner,actor) {
+        if not this.policy.set(owner,actor,0) { return false }
+        i=array.indexOf(this.peers,actor)
+        if i>=0 {
+            // Context generation makes a released handle harmless.
+            this.frame.detach(this.contexts[i])
+            this.contexts=array.remove(this.contexts,i)
+            this.peers=array.remove(this.peers,i)
+        }
+        return true
+    }
+    func close() { this.frame.close() }
+}

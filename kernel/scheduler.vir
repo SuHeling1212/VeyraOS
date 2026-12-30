@@ -1,0 +1,60 @@
+import "objects.vir"
+class Process {
+    private context=0
+    actor=null(Resource)
+    done=false
+    fault=false
+    slices=0
+    yields=0
+    request=0
+    selected=0
+    readable=false
+    writableTarget=false
+    accepted=0
+    init(actor,page) {
+        this.actor=actor
+        this.context=CPU.create()
+        assert(this.context!=0)
+        assert(page.attach(actor,this.context))
+    }
+    func step(devices,console,registry) {
+        if this.done { return }
+        event=CPU.resume(this.context,6250)
+        if event==1 { this.slices++; return }
+        if event==2 { this.yields++; return }
+        if event==4 {
+            if devices.writeObject(console,this.actor,this.selected,registry,CPU.value()) { this.accepted++ }
+            return
+        }
+        if event==5 {
+            value=CPU.value()
+            // Upper half of the request space selects an object by OID.
+            if value>=9223372036854775808 {
+                oid=value-9223372036854775808
+                this.selected=oid
+                this.readable=registry.resolve(this.actor,oid,1).exists()
+                this.writableTarget=registry.resolve(this.actor,oid,2).exists()
+            } else { this.request=value }
+            return
+        }
+        this.fault=event!=0
+        this.done=true
+        assert(CPU.release(this.context))
+    }
+}
+class Scheduler {
+    private ready=array.empty(Process)
+    func add(p) { this.ready=array.append(this.ready,p) }
+    func run(devices,console,registry) {
+        running=true
+        while running {
+            running=false
+            for p in this.ready {
+                if not p.done {
+                    p.step(devices,console,registry)
+                    running=true
+                }
+            }
+        }
+    }
+}

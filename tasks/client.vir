@@ -1,0 +1,27 @@
+// Each peer needs the other to run twice before either can yield.
+// The timer must break both spin waits, independent of host speed.
+role=Shared.fetchAdd(512,1)
+if role==0 {
+    Shared.store(515,1)
+    while Shared.load(516)==0 {}
+    Shared.store(517,1)
+    while Shared.load(518)==0 {}
+} else {
+    while Shared.load(515)==0 {}
+    Shared.store(516,1)
+    while Shared.load(517)==0 {}
+    Shared.store(518,1)
+}
+CPU.yield()
+if role==0 {
+    Shared.store(513,20000)
+    Shared.fence()
+    Shared.store(514,1)
+    CPU.request(20000)
+} else {
+    while Shared.load(514)==0 { CPU.yield() }
+    Shared.fence()
+    CPU.request(Shared.load(513)+1)
+}
+CPU.request(9223372036854775810)
+io.print("EL0")

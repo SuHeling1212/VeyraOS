@@ -1,0 +1,53 @@
+import "objects.vir"
+
+// EL1-only endpoints. Concrete drivers share the same dispatch interface.
+class Driver {
+    func ready() { return false }
+    func receive() { return 0 }
+    func send(value) { return false }
+}
+class Serial extends Driver {
+    private port=device.get("uart0")
+    func ready() { return this.port.readable() }
+    func receive() { return this.port.receive() }
+    func send(value) {
+        if value<0 or value>255 or math.floor(value)!=value { return false }
+        this.port.write(0,value)
+        return true
+    }
+    func reconnect() {
+        old=this.port
+        old.destroy()
+        this.port=device.get("uart0")
+        assert(not old.exists() and this.port.exists())
+    }
+}
+class Devices {
+    private devices=array.empty(Driver)
+    private policies=array.empty(Policy)
+    func register(driver,policy) {
+        this.devices=array.append(this.devices,driver)
+        this.policies=array.append(this.policies,policy)
+        return #this.devices-1
+    }
+    private func allowed(slot,actor,level) {
+        if slot<0 or slot>=#this.devices { return false }
+        return this.policies[slot].allows(actor,level)
+    }
+    func writeObject(slot,actor,oid,registry,value) {
+        target=registry.resolve(actor,oid,2)
+        if not target.exists() { return false }
+        if not this.allowed(slot,actor,2) { return false }
+        if registry.policy(target)!=this.policies[slot] { return false }
+        return this.devices[slot].send(value)
+    }
+    func write(slot,actor,value) {
+        if not this.allowed(slot,actor,2) { return false }
+        return this.devices[slot].send(value)
+    }
+    func read(slot,actor) {
+        if not this.allowed(slot,actor,1) { return -1 }
+        if not this.devices[slot].ready() { return -1 }
+        return this.devices[slot].receive()
+    }
+}

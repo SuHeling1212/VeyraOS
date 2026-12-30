@@ -1,0 +1,107 @@
+// Kernel-only references. EL0 never supplies a principal or a pointer.
+class Resource {
+    private label=""
+    private children=array.empty(Resource)
+    init(name) { this.label=name }
+    public func name() { return this.label }
+    func link(child) { this.children=array.append(this.children,child) }
+    public func child(index) { return this.children[index] }
+}
+class Grant {
+    actor=null(Resource)
+    level=0
+    init(actor,level) { this.actor=actor; this.level=level }
+}
+// One policy per registered target. Never infer authority from containment.
+class Policy {
+    private target=null(Resource)
+    private owner=null(Resource)
+    private grants=array.empty(Grant)
+    init(target,owner) { this.target=target; this.owner=owner }
+    public func allows(actor,required) {
+        if not this.target.exists() or not actor.exists() { return false }
+        if required<1 or required>3 { return false }
+        if actor==this.owner { return true }
+        for grant in this.grants {
+            if grant.actor==actor { return grant.level>=required }
+        }
+        return false
+    }
+    func set(by,actor,level) {
+        if not this.allows(by,3) or not actor.exists() or actor==this.owner { return false }
+        if level!=0 and level!=1 and level!=2 { return false }
+        i=0
+        while i<#this.grants {
+            if this.grants[i].actor==actor {
+                this.grants=array.remove(this.grants,i)
+                break
+            }
+            i++
+        }
+        if level!=0 { this.grants=array.append(this.grants,new Grant(actor,level)) }
+        return true
+    }
+    func transfer(by,actor) {
+        if not this.set(by,actor,0) { return false }
+        this.owner=actor
+        return true
+    }
+}
+class Entry {
+    target=null(Resource)
+    policy=null(Policy)
+    init(obj,owner) {
+        this.target=obj
+        this.policy=new Policy(obj,owner)
+    }
+}
+// Only EL1 holds this registry. Never reuse an OID within a boot.
+class Registry {
+    private entries=array.empty(Entry)
+    private last=0
+    private system=null(Resource)
+    init() {
+        this.system=new Resource("system")
+        this.entries=[new Entry(this.system,this.system)]
+        this.last=1
+    }
+    func root() { return this.system }
+    func create(name) {
+        obj=new Resource(name)
+        this.entries=array.append(this.entries,new Entry(obj,this.system))
+        this.last++
+        return obj
+    }
+    func id(obj) {
+        if not obj.exists() { return 0 }
+        i=0
+        for entry in this.entries {
+            i++
+            if entry.exists() and entry.target==obj { return i }
+        }
+        return 0
+    }
+    func contains(obj) { return this.id(obj)!=0 }
+    func policy(obj) {
+        oid=this.id(obj)
+        assert(oid>0)
+        return this.entries[oid-1].policy
+    }
+    func resolve(actor,oid,required) {
+        missing=null(Resource)
+        if oid<1 or oid>this.last or math.floor(oid)!=oid { return missing }
+        if required!=1 and required!=2 and required!=3 { return missing }
+        entry=this.entries[oid-1]
+        if not entry.exists() { return missing }
+        if not entry.policy.allows(actor,required) { return missing }
+        return entry.target
+    }
+    func retire(actor,obj) {
+        oid=this.id(obj)
+        if oid<=1 { return false }
+        if not this.resolve(actor,oid,3).exists() { return false }
+        this.entries[oid-1]=null(Entry)
+        obj.destroy()
+        return true
+    }
+}
