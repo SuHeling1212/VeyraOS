@@ -41,6 +41,14 @@ class Policy {
         if level!=0 { this.grants=array.append(this.grants,new Grant(actor,level)) }
         return true
     }
+    func detach(actor,successor) {
+        if this.owner==actor { this.owner=successor }
+        i=0
+        while i<#this.grants {
+            if this.grants[i].actor==actor { this.grants=array.remove(this.grants,i); return }
+            i++
+        }
+    }
     func transfer(by,actor) {
         if not this.set(by,actor,0) { return false }
         this.owner=actor
@@ -101,6 +109,9 @@ class Registry {
         oid=this.id(obj)
         if oid<=1 { return false }
         if not this.resolve(actor,oid,3).exists() { return false }
+        for item in this.entries {
+            if item.exists() { item.policy.detach(obj,this.system) }
+        }
         this.entries[oid-1]=null(Entry)
         obj.destroy()
         return true

@@ -39,6 +39,7 @@ class Process {
         }
         this.fault=event!=0
         this.done=true
+        this.selected=0
         assert(CPU.release(this.context))
     }
 }
