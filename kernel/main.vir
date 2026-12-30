@@ -132,6 +132,9 @@ assert(not out.allows(worker,1))
 assert(not out.allows(registry.create("worker"),1))
 io.println("K11 independent lifetime")
 io.println("K12 object RPC")
+assert(native.diskInit()==1)
+assert(native.diskIO(0,0)==1)
+io.println("K13 VirtIO")
 while true {
     byte=devices.read(console,root)
     if byte>=0 { assert(devices.write(console,root,byte)) }

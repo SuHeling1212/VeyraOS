@@ -1,0 +1,61 @@
+// Single outstanding VirtIO 1.0 block request. Reserved EL1 scratch below frame pool.
+typedef unsigned long U;
+typedef unsigned int W;
+typedef unsigned short H;
+typedef unsigned char B;
+#define BASE 0x45080000UL
+#define MEM(t,x) (*(volatile t *)(BASE+(x)))
+#define REG(x) (*(volatile W *)(dev+(x)))
+#define fence() __asm__ volatile("dmb sy" ::: "memory")
+#define DATA 4096
+U virel_u64_0_diskInit(void) {
+    U dev=0xa000000;
+    for(;dev<0xa004000;dev+=512)
+        if(REG(0)==0x74726976 && REG(4)==2 && REG(8)==2) break;
+    if(dev>=0xa004000) return 0;
+    for(U i=0;i<8192;i+=8) MEM(U,i)=0;
+    MEM(U,0)=dev;
+    REG(112)=0;
+    fence();
+    REG(112)=3;
+    REG(20)=1;
+    if(!(REG(16)&1)) return 0;
+    REG(36)=1; REG(32)=1;
+    REG(20)=0;
+    if(!(REG(16)&512) || (REG(16)&32)) return 0;
+    REG(36)=0; REG(32)=512; // FLUSH
+    REG(112)=11;
+    fence();
+    if(!(REG(112)&8)) return 0;
+    REG(48)=0;
+    if(REG(52)<8 || REG(68)!=0 || REG(256)<16) return 0;
+    REG(56)=8;
+    REG(128)=BASE+256; REG(132)=0;
+    REG(144)=BASE+512; REG(148)=0;
+    REG(160)=BASE+1024; REG(164)=0;
+    fence(); REG(68)=1; REG(112)=15; fence();
+    return 1;
+}
+U virel_u64_2_diskIO(U op,U bank) {
+    U dev=MEM(U,0);
+    if(!dev || bank>1 || (op>1 && op!=4)) return 0;
+    MEM(U,64)=op; MEM(U,72)=op==4?0:bank*8;
+    MEM(B,80)=255;
+    MEM(U,256)=BASE+64; MEM(W,264)=16; MEM(H,268)=1; MEM(H,270)=op==4?2:1;
+    MEM(U,272)=BASE+DATA; MEM(W,280)=4096; MEM(H,284)=op?1:3; MEM(H,286)=2;
+    MEM(U,288)=BASE+80; MEM(W,296)=1; MEM(H,300)=2; MEM(H,302)=0;
+    H idx=MEM(H,514);
+    MEM(H,516+2*(idx%8))=0;
+    fence(); MEM(H,514)=++idx; fence(); REG(80)=0;
+    for(U n=0;n<10000000;n++) if(MEM(H,1026)==idx){
+        fence(); REG(100)=REG(96);
+        return MEM(B,80)==0;
+    }
+    return 0;
+}
+U virel_u64_2_diskPut(U i,U value) {
+    if(i>=4096||value>255) return 0;
+    MEM(B,DATA+i)=value;
+    return 1;
+}
+U virel_u64_1_diskGet(U i) { return i<4096?MEM(B,DATA+i):256; }
