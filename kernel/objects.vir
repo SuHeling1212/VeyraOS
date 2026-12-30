@@ -1,6 +1,9 @@
 // Kernel-only references. EL0 never supplies a principal or a pointer.
 class Resource {
     private label=""
+    private counter=0
+    public func count() { return this.counter }
+    func bump() { this.counter++; return this.counter }
     private children=array.empty(Resource)
     init(name) { this.label=name }
     public func name() { return this.label }
@@ -156,4 +159,13 @@ class Directory {
         }
         return current
     }
+}
+
+// Only these two operations are exposed to the user task ABI.
+func dispatchObject(registry,actor,oid,op) {
+    if op!=1 and op!=2 { return 0 }
+    target=registry.resolve(actor,oid,op)
+    if not target.exists() { return 0 }
+    if op==2 { return target.bump()+1 }
+    return target.count()+1
 }

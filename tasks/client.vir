@@ -25,3 +25,8 @@ if role==0 {
 }
 CPU.request(9223372036854775810)
 io.print("EL0")
+assert(CPU.invoke(99)==0)
+assert(CPU.invoke(1)>0)
+result=CPU.invoke(2)
+assert(result==0 or result==2)
+CPU.request(30000+result)

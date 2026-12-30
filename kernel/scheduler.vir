@@ -26,6 +26,13 @@ class Process {
             if devices.writeObject(console,this.actor,this.selected,registry,CPU.value()) { this.accepted++ }
             return
         }
+        if event==6 {
+            op=CPU.value()
+            result=dispatchObject(registry,this.actor,this.selected,op)
+            assert(CPU.reply(this.context,result))
+            assert(not CPU.reply(this.context,result))
+            return
+        }
         if event==5 {
             value=CPU.value()
             // Upper half of the request space selects an object by OID.
