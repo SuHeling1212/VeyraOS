@@ -1,3 +1,4 @@
+import "store.vir"
 import "drivers.vir"
 import "scheduler.vir"
 import "objects.vir"
@@ -135,6 +136,24 @@ io.println("K12 object RPC")
 assert(native.diskInit()==1)
 assert(native.diskIO(0,0)==1)
 io.println("K13 VirtIO")
+class Note {
+    title=""
+    amount=0
+    enabled=false
+    init(title) {
+        this.title=title
+        this.amount=2 ** 100 / 3
+        this.enabled=true
+    }
+}
+Workspace=new Store()
+if not Workspace.has("Docs.Note") {
+    saved=new Note("维瑞尔") at Workspace.Docs.Note
+    io.println("created")
+} else { io.println("restored") }
+note=Workspace.load("Docs.Note",new Note(""))
+assert(note.title=="维瑞尔" and note.amount==2 ** 100 / 3 and note.enabled)
+io.println("K14 at")
 while true {
     byte=devices.read(console,root)
     if byte>=0 { assert(devices.write(console,root,byte)) }

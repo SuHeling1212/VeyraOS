@@ -59,3 +59,29 @@ U virel_u64_2_diskPut(U i,U value) {
     return 1;
 }
 U virel_u64_1_diskGet(U i) { return i<4096?MEM(B,DATA+i):256; }
+
+// Header: magic, generation, payload length, CRC32 over header and used data.
+static W checksum(W end) {
+    W crc=~0u;
+    for(W i=0;i<end;i++){
+        if(i>=12 && i<16) continue;
+        crc^=MEM(B,DATA+i);
+        for(int k=0;k<8;k++) crc=(crc>>1)^((0u-(crc&1))&0xedb88320u);
+    }
+    return ~crc;
+}
+U virel_u64_2_diskSeal(U generation,U end) {
+    if(end<16 || end>4096 || !generation || generation>0xfffffffful) return 0;
+    MEM(W,DATA)=0x31525956;
+    MEM(W,DATA+4)=generation;
+    MEM(W,DATA+8)=end;
+    MEM(W,DATA+12)=checksum(end);
+    for(U i=end;i<4096;i++) MEM(B,DATA+i)=0;
+    return 1;
+}
+U virel_u64_0_diskCheck(void) {
+    W end=MEM(W,DATA+8);
+    if(MEM(W,DATA)!=0x31525956 || end<16 || end>4096 ||
+        MEM(W,DATA+12)!=checksum(end)) return 0;
+    return MEM(W,DATA+4);
+}

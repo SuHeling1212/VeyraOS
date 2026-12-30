@@ -8,6 +8,10 @@ with subprocess.Popen(["./run.sh"],stdin=subprocess.PIPE,stdout=subprocess.PIPE)
     try:
         signal.alarm(20)
         for line in Path("tests/expected").read_text().splitlines():
+            if line=="K14 at":
+                state=vm.stdout.readline().decode().strip()
+                print(state,flush=True)
+                assert state in ("created","restored"), state
             actual=vm.stdout.readline().decode().rstrip("\r\n")
             print(actual,flush=True)
             assert actual==line,(actual,line)
