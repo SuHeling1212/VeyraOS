@@ -87,6 +87,7 @@ class Registry {
         assert(oid>0)
         return this.entries[oid-1].policy
     }
+    func live(oid) { return this.entries[oid-1].exists() and this.entries[oid-1].target.exists() }
     func resolve(actor,oid,required) {
         missing=null(Resource)
         if oid<1 or oid>this.last or math.floor(oid)!=oid { return missing }
@@ -103,5 +104,45 @@ class Registry {
         this.entries[oid-1]=null(Entry)
         obj.destroy()
         return true
+    }
+}
+
+// Directory entries store identities, never direct access grants.
+class Directory {
+    private names={}
+    private registry=null(Registry)
+    init(registry) { this.registry=registry }
+    private func valid(name) {
+        return #name>0 and not string.contains(name,".")
+    }
+    func bind(by,parent,name,child) {
+        if not this.valid(name) { return false }
+        p=this.registry.id(parent)
+        c=this.registry.id(child)
+        if not this.registry.resolve(by,p,2).exists() or not this.registry.resolve(by,c,3).exists() { return false }
+        key=string(p)+"."+name
+        if map.contains(this.names,key) and this.registry.live(this.names[key]) { return false }
+        this.names[key]=c
+        return true
+    }
+    func unlink(by,parent,name) {
+        p=this.registry.id(parent)
+        if not this.valid(name) or not this.registry.resolve(by,p,2).exists() { return false }
+        key=string(p)+"."+name
+        if not map.contains(this.names,key) { return false }
+        this.names=map.remove(this.names,key)
+        return true
+    }
+    func lookup(by,path) {
+        missing=null(Resource)
+        current=this.registry.root()
+        for part in string.split(path,".") {
+            if not this.valid(part) { return missing }
+            key=string(this.registry.id(current))+"."+part
+            if not map.contains(this.names,key) { return missing }
+            current=this.registry.resolve(by,this.names[key],1)
+            if not current.exists() { return missing }
+        }
+        return current
     }
 }

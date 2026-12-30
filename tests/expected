@@ -8,3 +8,4 @@ K6 preemptive scheduler
 K7 shared mailbox
 K8 UART ready
 K9 object space
+K10 paths
