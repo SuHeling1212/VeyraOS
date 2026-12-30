@@ -1,12 +1,12 @@
-# VeyraOS K9
+# VeyraOS K15
 
-Virel 编写的 ARM64 单核实验内核。目标为 QEMU virt、GICv3、Cortex-A57、128 MiB、PL011。冷启动时在 EL1 执行内核自检，调度两个隔离的 EL0 任务，随后进入串口原始字节回显循环。没有登录界面、命令解释器、图形和磁盘存储。
+Virel 编写的 ARM64 单核实验内核。目标为 QEMU virt、GICv3、Cortex-A57、128 MiB、PL011。冷启动时在 EL1 执行内核自检，调度两个隔离的 EL0 任务，随后进入串口原始字节回显循环。有独立的实验对象盘，没有登录界面、命令解释器或图形。
 
 ## 启动
 
 在包含 build/veyra.elf 的发布目录执行 ./run.sh。需要 qemu-system-aarch64。结束时从宿主终止 QEMU。无交互检查使用 python3 tests/boot.py，会核对每条串口输出，回送中文、NUL 和 0xff，随后结束虚拟机。
 
-从源码构建需要 JDK 21 和 Virel 10f5abfcc9922415ece77e5df3db5448e689270c。默认相邻目录 ../repo 为编译器源码，亦可指定 VIRELC。复测命令如下。
+从源码构建需要 JDK 21、gcc-aarch64-linux-gnu 和 Virel 4ef63a9bc8be60c2a106348ce35fcc7ca7fac120。默认相邻目录 ../repo 为编译器源码，亦可指定 VIRELC。复测命令如下。
 
 ```sh
 for level in 0 1 2 3; do
@@ -35,7 +35,7 @@ Virel 裸机后端建立启动入口、异常向量、页表、GIC 和 EL0 保�
 
 - 动态任务沿用 Virel 的三个动态槽和一个内置客户端模板，当前只启动两个工作任务。暂无任意程序装载、阻塞队列、优先级和多核调度。
 - EL1 模块共同受信任，必须由内核为每个目标维护唯一策略。Registry.retire 属于内部原语。未完成所有者销毁后的继任与资源清算。主体、策略和编号均只驻留内存。
-- Channel 为合作任务提供单页双向读写，固定在虚拟槽 1，每主体最多绑定一个上下文。撤销映射不抹去已读数据。没有通用消息队列。CPU.request 提交单个 u64 事件，示例每任务只保留最后一个值。
+- Channel 为合作任务提供单页双向读写，固定在虚拟槽 1，每主体最多绑定一个上下文。撤销映射不抹去已读数据。没有通用消息队列。CPU.request 提交单个 u64 事件，示例分别保留首个和最新值。
 - 驱动表目前只挂载 PL011。内核诊断走受信任 io，EL0 通过调度器转发。回显采用轮询，尚未实现设备树枚举、USB、HDMI 及树莓派移植。
 - tests/boot.py 验收模拟器行为，不代表真机性能。CI 需要能够检出指定的 Virel 提交。
 
@@ -45,4 +45,27 @@ EL1 创建唯一的 Registry。根对象 OID 为 1，启动时第二个对象为
 
 测试客户端用 CPU.request(2 ** 63 + oid) 在当前进程选择目标，低半区沿用 K7 数值上报。内核按实际调度的主体检查权限。进程只保存编号，输出时重新解析并核对设备策略，不能用另一个可写对象替代串口。readable 和 writableTarget 只记录选择时的测试结果，不作为权限凭据。客户端并未获得 EL1 引用。
 
-范围限于内核注册的 Resource。普通 Virel 实例不会自动提升。此版还没有目录解析、通用跨进程方法调用、跨重启 OID 或持久化。资源表的数组扩容与删除采用 Virel 值语义，长期创建销毁会积累空槽，尚未做容量优化。
+范围限于内核注册的 Resource。普通 Virel 实例不会自动提升。K9 的 OID 不跨重启。资源表的数组扩容与删除采用 Virel 值语义，长期创建销毁会积累空槽，尚未做容量优化。
+
+## K10 到 K15
+
+- K10 的 Directory 由受信内核从系统根按点分路径逐层查找，逐项检查读权限。支持给同一资源绑定多个名称，移除别名不销毁目标。
+- K11 释放执行上下文时清除选择的对象编号。主体可以比任务活得更久。注销主体时清除其授权，仍存活的资源由系统根接管。
+- K12 动态任务选择 OID 后可调用 CPU.invoke(1) 查询计数、CPU.invoke(2) 增加计数。内核按读写权限分派，成功返回计数加一，拒绝返回零。仅提供这两个方法，未开放任意方法调用。
+- K13 的 drivers/block.c 是特权 ARM64 原生驱动，使用 QEMU VirtIO MMIO 现代协议、单请求队列和 FLUSH。只使用专用镜像前 8192 字节。默认镜像在 build/objects.raw。可设置 VEYRA_DISK 指向专用测试镜像，请勿传入真实磁盘。
+- K14 的 Store.publish 把公开标量字段写入快照。路径在存储对象内唯一，重复创建会抛出异常。字段类型限 number、boolean、string。私有字段不保存，遇到不支持的公开字段拒绝提交。
+- K15 每次提交重写备用快照，按代数和 CRC32 选择最新有效版本。单份快照共 4096 字节，含 16 字节头。两份均损坏且磁盘不全为空时停止。collect 从未取消根标记的路径追踪显式 link 关系，压缩仍可达记录。上一代副本可能仍有旧内容。
+
+```text
+Workspace=new Store()
+if not Workspace.has("Docs.Note") {
+    note=new Note("维瑞尔") at Workspace.Docs.Note
+    note.title="第二版"
+    Workspace.save("Docs.Note",note)
+}
+restored=Workspace.load("Docs.Note",new Note(""))
+```
+
+at 只在创建时提交一次，后续修改调用 save。load 填充同类型实例，不恢复旧引用身份。unroot(path) 取消根标记，之后调用 collect() 回收不可达记录。普通 destroy 不会自动删除磁盘记录。当前仅支持受信任 EL1 的单写者，存储路径与运行时 Directory 分开，尚未持久化授权、任意嵌套对象或进程。
+
+运行 ./build.sh 后执行 python3 tests/recovery.py，会使用独立临时盘反复冷启动，验证数据校验、回退、拒绝无效磁盘、显式更新和循环回收。测试期间会临时构建包含 tests/gc.vir 的镜像，结束后重建常规镜像。

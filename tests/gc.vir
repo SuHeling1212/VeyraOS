@@ -1,0 +1,17 @@
+a=new Note("a") at Workspace.Test.A
+b=new Note("b") at Workspace.Test.B
+a.title="updated"
+Workspace.save("Test.A",a)
+assert(Workspace.load("Test.A",new Note("")).title=="updated")
+failed=false
+try { other=new Note("collision") at Workspace.Test.A } catch ex { failed=true }
+assert(failed)
+Workspace.link("Test.A","Test.B")
+Workspace.link("Test.B","Test.A")
+Workspace.unroot("Test.A")
+Workspace.collect()
+assert(Workspace.has("Test.A"))
+Workspace.unroot("Test.B")
+Workspace.collect()
+assert(not Workspace.has("Test.A") and not Workspace.has("Test.B"))
+assert(Workspace.has("Docs.Note"))

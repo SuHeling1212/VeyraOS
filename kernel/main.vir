@@ -88,6 +88,7 @@ assert(not devices.writeObject(console,alice,2,registry,65))
 assert(not first.fault and not second.fault)
 assert(first.yields>=1 and second.yields>=1)
 assert(first.slices>0 and second.slices>0)
+assert(first.mailbox+second.mailbox==40001 and first.mailbox!=second.mailbox)
 assert(first.request==30002 and second.request==30000 and screen.count()==1)
 shared.close()
 io.println(" output authorized")
@@ -154,6 +155,12 @@ if not Workspace.has("Docs.Note") {
 note=Workspace.load("Docs.Note",new Note(""))
 assert(note.title=="维瑞尔" and note.amount==2 ** 100 / 3 and note.enabled)
 io.println("K14 at")
+if not Workspace.has("Docs.Keep") {
+    keep=new Note("keep") at Workspace.Docs.Keep
+    io.println("checkpoint")
+} else { io.println("stable") }
+assert(Workspace.load("Docs.Keep",new Note("")).title=="keep")
+io.println("K15 recovery")
 while true {
     byte=devices.read(console,root)
     if byte>=0 { assert(devices.write(console,root,byte)) }

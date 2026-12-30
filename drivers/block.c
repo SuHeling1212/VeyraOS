@@ -85,3 +85,7 @@ U virel_u64_0_diskCheck(void) {
         MEM(W,DATA+12)!=checksum(end)) return 0;
     return MEM(W,DATA+4);
 }
+U virel_u64_0_diskBlank(void) {
+    for(U i=0;i<4096;i+=8) if(MEM(U,DATA+i)) return 0;
+    return 1;
+}

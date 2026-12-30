@@ -7,6 +7,7 @@ class Process {
     slices=0
     yields=0
     request=0
+    mailbox=0
     selected=0
     readable=false
     writableTarget=false
@@ -41,7 +42,10 @@ class Process {
                 this.selected=oid
                 this.readable=registry.resolve(this.actor,oid,1).exists()
                 this.writableTarget=registry.resolve(this.actor,oid,2).exists()
-            } else { this.request=value }
+            } else {
+                if this.request==0 { this.mailbox=value }
+                this.request=value
+            }
             return
         }
         this.fault=event!=0

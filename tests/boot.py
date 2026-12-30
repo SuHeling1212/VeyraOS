@@ -12,6 +12,10 @@ with subprocess.Popen(["./run.sh"],stdin=subprocess.PIPE,stdout=subprocess.PIPE)
                 state=vm.stdout.readline().decode().strip()
                 print(state,flush=True)
                 assert state in ("created","restored"), state
+            if line=="K15 recovery":
+                status=vm.stdout.readline().decode().strip()
+                assert status in ("checkpoint","stable"),status
+                print(status,flush=True)
             actual=vm.stdout.readline().decode().rstrip("\r\n")
             print(actual,flush=True)
             assert actual==line,(actual,line)

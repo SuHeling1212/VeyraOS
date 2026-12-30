@@ -32,11 +32,14 @@ class Store {
     init() {
         this.keys=array.fill(0,"")
         this.values=array.fill(0,"")
+        blank=true
         for bank in [0,1] {
             assert(native.diskIO(0,bank)==1)
             candidate=native.diskCheck()
-            if candidate>this.generation { this.generation=candidate }
+            if native.diskBlank()==0 { blank=false }
+            if candidate%2==bank and candidate>this.generation { this.generation=candidate }
         }
+        if this.generation==0 and not blank { throw "invalid object disk" }
         if this.generation>0 {
             assert(native.diskIO(0,this.generation%2)==1)
             assert(native.diskCheck()==this.generation)
@@ -72,28 +75,110 @@ class Store {
         this.data={}
         for (i=0;i<#keys;i++) { this.data[keys[i]]=i }
     }
+    // Root membership and links are explicit. Cycles alone cannot keep a record alive.
+    private func checkPath(path) {
+        if #path==0 or string.contains(path,"/") { throw "invalid path" }
+        for component in string.split(path,".") {
+            if #component==0 { throw "invalid path" }
+        }
+    }
+    private func mark(key,value) {
+        if this.has(key) {
+            updated=this.values
+            updated[this.data[key]]=value
+            this.commit(this.keys,updated)
+        } else {
+            this.commit(array.append(this.keys,key),array.append(this.values,value))
+        }
+    }
+    func link(source,target) {
+        this.checkPath(source)
+        this.checkPath(target)
+        if not this.has(source) or not this.has(target) { throw "missing endpoint" }
+        this.mark(source+"/@edge/"+target,target)
+    }
+    func unroot(path) {
+        this.checkPath(path)
+        if not this.has(path) { throw "missing object" }
+        this.mark(path+"/@root","0")
+    }
+    func collect() {
+        live={}
+        queue=array.fill(0,"")
+        for key in this.keys {
+            if not string.contains(key,"/") {
+                if not this.has(key+"/@root") or this.fetch(key+"/@root")=="1" {
+                    live[key]=1
+                    queue=array.append(queue,key)
+                }
+            }
+        }
+        cursor=0
+        while cursor<#queue {
+            prefix=queue[cursor]+"/@edge/"
+            cursor++
+            for key in this.keys {
+                if string.indexOf(key,prefix)==0 {
+                    child=this.fetch(key)
+                    if not map.contains(live,child) {
+                        live[child]=1
+                        queue=array.append(queue,child)
+                    }
+                }
+            }
+        }
+        keys=array.fill(0,"")
+        values=array.fill(0,"")
+        for key in this.keys {
+            if map.contains(live,string.split(key,"/")[0]) {
+                keys=array.append(keys,key)
+                values=array.append(values,this.fetch(key))
+            }
+        }
+        if #keys<#this.keys { this.commit(keys,values) }
+    }
     func publish(path,obj) {
+        this.checkPath(path)
         if this.has(path) { throw "duplicate path" }
-        keys=array.append(this.keys,path)
-        values=array.append(this.values,obj.type())
+        return this.snapshot(path,obj,false)
+    }
+    func save(path,obj) {
+        this.checkPath(path)
+        if this.fetch(path)!=obj.type() { throw "type mismatch" }
+        return this.snapshot(path,obj,true)
+    }
+    private func snapshot(path,obj,replace) {
+        keys=this.keys
+        values=this.values
+        if not replace {
+            keys=array.append(keys,path)
+            values=array.append(values,obj.type())
+        }
         fields=obj.reflectFields()
         types=obj.reflectTypes()
         for (i=0;i<#fields;i++) {
             field=fields[i]
             kind=types[i]
-            keys=array.append(keys,path+"/"+field+"/"+kind)
+            key=path+"/"+field+"/"+kind
             value=""
             if kind=="number" { value=string(obj.reflectGet(field,0)) }
             else if kind=="boolean" {
                 if obj.reflectGet(field,false) { value="1" } else { value="0" }
             } else if kind=="string" { value=obj.reflectGet(field,"") }
             else { throw "unsupported field" }
-            values=array.append(values,value)
+            if replace {
+                if not this.has(key) { throw "field mismatch" }
+                values[this.data[key]]=value
+            } else {
+                keys=array.append(keys,key)
+                values=array.append(values,value)
+            }
         }
         this.commit(keys,values)
         return obj
     }
     func load(path,obj) {
+        this.checkPath(path)
         if this.fetch(path)!=obj.type() { throw "type mismatch" }
         fields=obj.reflectFields()
         types=obj.reflectTypes()
