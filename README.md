@@ -6,7 +6,7 @@ Virel 编写的 ARM64 单核实验内核。目标为 QEMU virt、GICv3、Cortex-
 
 在包含 build/veyra.elf 的发布目录执行 ./run.sh。需要 qemu-system-aarch64。结束时从宿主终止 QEMU。无交互检查使用 python3 tests/boot.py，会核对每条串口输出，回送中文、NUL 和 0xff，随后结束虚拟机。
 
-从源码构建需要 JDK 21、gcc-aarch64-linux-gnu 和 Virel 4ef63a9bc8be60c2a106348ce35fcc7ca7fac120。默认相邻目录 ../repo 为编译器源码，亦可指定 VIRELC。复测命令如下。
+从源码构建需要 JDK 21、gcc-aarch64-linux-gnu 和 Virel 3380a22503408805d949b65500c80fc157732e57。默认相邻目录 ../repo 为编译器源码，亦可指定 VIRELC。复测命令如下。
 
 ```sh
 for level in 0 1 2 3; do
@@ -69,3 +69,17 @@ restored=Workspace.load("Docs.Note",new Note(""))
 at 只在创建时提交一次，后续修改调用 save。load 填充同类型实例，不恢复旧引用身份。unroot(path) 取消根标记，之后调用 collect() 回收不可达记录。普通 destroy 不会自动删除磁盘记录。当前仅支持受信任 EL1 的单写者，存储路径与运行时 Directory 分开，尚未持久化授权、任意嵌套对象或进程。
 
 运行 ./build.sh 后执行 python3 tests/recovery.py，会使用独立临时盘反复冷启动，验证数据校验、回退、拒绝无效磁盘、显式更新和循环回收。测试期间会临时构建包含 tests/gc.vir 的镜像，结束后重建常规镜像。
+
+## 单独编译与加载应用
+
+```sh
+./build.sh
+echo 'io.println("Hello Veyra")' >build/hello.vir
+../repo/virelc --target arm64-el0 build/hello.vir -o build/hello.bin
+python3 tools/install.py build/objects.raw 0 build/hello.bin
+./run.sh
+```
+
+在串口启动完毕后依次按 Ctrl+] 和数字 0 运行。仅在关机时安装。槽号 0..9，每槽最多 2 MiB，分区从偏移 512 KiB 开始。应用采用 Virel 平坦 EL0 格式，CRC32 仅检测损坏。应用只能经受控出口打印，交互控制台一次运行一个前台任务，最多处理 8192 次调度事件。异常返回或超额会结束任务。原有两任务自检仍内置。
+
+arch/arm64/virt.h 负责板级设备映射、代码装载映射、动态上下文创建释放和共享页分配、映射、撤销。早期启动、异常入口与上下文恢复仍依赖 Virel virt ABI。仅限单核 128 MiB 配置。tests/load.py 在内核镜像不变时验证了两种程序、空槽、损坏和故障后的再次运行。

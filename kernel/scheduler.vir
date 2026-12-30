@@ -14,7 +14,7 @@ class Process {
     accepted=0
     init(actor,page) {
         this.actor=actor
-        this.context=CPU.create()
+        this.context=native.taskCreate()
         assert(this.context!=0)
         assert(page.attach(actor,this.context))
     }
@@ -51,7 +51,7 @@ class Process {
         this.fault=event!=0
         this.done=true
         this.selected=0
-        assert(CPU.release(this.context))
+        assert(native.taskRelease(this.context)==1)
     }
 }
 class Scheduler {

@@ -1,19 +1,21 @@
+import "loader.vir"
 import "store.vir"
 import "drivers.vir"
 import "scheduler.vir"
 import "objects.vir"
 import "memory.vir"
+assert(native.boardInit()==1)
 assert(CPU.level()==1)
 assert(CPU.id()==0)
 io.println("K1 VeyraOS EL1")
-probe=CPU.create()
+probe=native.taskCreate()
 assert(probe!=0)
 page=new Frame()
 assert(page.attach(probe))
 assert(page.detach(probe))
 assert(CPU.resume(probe,10000000)==3)
 assert(CPU.value()==36)
-assert(CPU.release(probe))
+assert(native.taskRelease(probe)==1)
 assert(CPU.resume(probe,10000)==-1)
 page.close()
 io.println("K2 page isolation")
@@ -53,13 +55,13 @@ assert(Timer.interrupts()>before)
 io.println("K5 timer IRQ")
 mail=registry.create("mail")
 shared=new Channel(registry.policy(mail))
-blocked=CPU.create()
+blocked=native.taskCreate()
 assert(not shared.attach(bob,blocked))
 assert(shared.grant(root,bob))
 assert(shared.attach(bob,blocked))
 assert(shared.revoke(root,bob))
 assert(CPU.resume(blocked,10000000)==3)
-assert(CPU.release(blocked))
+assert(native.taskRelease(blocked)==1)
 assert(shared.grant(root,alice))
 assert(shared.grant(root,bob))
 first=new Process(alice,shared)
@@ -161,7 +163,16 @@ if not Workspace.has("Docs.Keep") {
 } else { io.println("stable") }
 assert(Workspace.load("Docs.Keep",new Note("")).title=="keep")
 io.println("K15 recovery")
+pending=false
 while true {
     byte=devices.read(console,root)
-    if byte>=0 { assert(devices.write(console,root,byte)) }
+    if byte>=0 {
+        if pending {
+            pending=false
+            if byte>=48 and byte<=57 and launch(byte-48,registry,devices,console,screen,root) {
+                io.println("app exited")
+            } else { io.println("app rejected") }
+        } else if byte==29 { pending=true }
+        else { assert(devices.write(console,root,byte)) }
+    }
 }

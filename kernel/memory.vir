@@ -1,11 +1,11 @@
 import "objects.vir"
 class Frame {
     private handle=0
-    init() { this.handle=Pages.allocate(); assert(this.handle!=0) }
-    func attach(task) { return Pages.map(task,1,this.handle) }
-    func detach(task) { return Pages.unmap(task,1) }
+    init() { this.handle=native.frameAlloc(); assert(this.handle!=0) }
+    func attach(task) { return native.frameMap(task,1,this.handle)==1 }
+    func detach(task) { return native.frameUnmap(task,1)==1 }
     func close() {
-        assert(Pages.free(this.handle))
+        assert(native.frameFree(this.handle)==1)
         this.handle=0
     }
 }

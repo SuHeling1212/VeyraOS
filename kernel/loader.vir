@@ -1,0 +1,30 @@
+// Single foreground app. EL0 bytes go through an explicitly granted endpoint.
+func launch(index,registry,devices,console,screen,owner) {
+    context=native.taskCreate()
+    if context==0 { return false }
+    if native.loadApp(context,index)!=1 {
+        assert(native.taskRelease(context)==1)
+        return false
+    }
+    principal=registry.create("app")
+    rights=registry.policy(screen)
+    assert(rights.set(owner,principal,2))
+    running=true
+    success=false
+    budget=8192
+    while running and budget>0 {
+        budget--
+        event=CPU.resume(context,62500)
+        if event==4 {
+            running=devices.write(console,principal,CPU.value())
+        } else if event==6 {
+            running=CPU.reply(context,0)
+        } else if event!=1 and event!=2 {
+            success=event==0
+            running=false
+        }
+    }
+    assert(registry.retire(owner,principal))
+    assert(native.taskRelease(context)==1)
+    return success
+}

@@ -3,6 +3,7 @@ typedef unsigned long U;
 typedef unsigned int W;
 typedef unsigned short H;
 typedef unsigned char B;
+#include "../arch/arm64/virt.h"
 #define BASE 0x45080000UL
 #define MEM(t,x) (*(volatile t *)(BASE+(x)))
 #define REG(x) (*(volatile W *)(dev+(x)))
@@ -36,9 +37,9 @@ U virel_u64_0_diskInit(void) {
     fence(); REG(68)=1; REG(112)=15; fence();
     return 1;
 }
-U virel_u64_2_diskIO(U op,U bank) {
+static U transfer(U op,U bank) {
     U dev=MEM(U,0);
-    if(!dev || bank>1 || (op>1 && op!=4)) return 0;
+    if(!dev || bank>=REG(256)/8 || (op>1 && op!=4)) return 0;
     MEM(U,64)=op; MEM(U,72)=op==4?0:bank*8;
     MEM(B,80)=255;
     MEM(U,256)=BASE+64; MEM(W,264)=16; MEM(H,268)=1; MEM(H,270)=op==4?2:1;
@@ -87,5 +88,33 @@ U virel_u64_0_diskCheck(void) {
 }
 U virel_u64_0_diskBlank(void) {
     for(U i=0;i<4096;i+=8) if(MEM(U,DATA+i)) return 0;
+    return 1;
+}
+
+U virel_u64_2_diskIO(U op,U bank) {
+    return bank<2?transfer(op,bank):0;
+}
+// Application partition starts at 512 KiB. Slots contain one header plus 512 blocks.
+U virel_u64_2_loadApp(U handle,U index) {
+    U slot=taskSlot(handle);
+    if(!slot || index>=32) return 0;
+    U first=128+513*index;
+    if(!transfer(0,first) || MEM(W,DATA)!=0x31415056) return 0;
+    W length=MEM(W,DATA+4), expected=MEM(W,DATA+8);
+    if(!length || length>BLOCK || length%4) return 0;
+    U dest=CODE+(slot-2)*BLOCK;
+    W crc=~0u;
+    for(U i=0;i<length;i++) {
+        if(i%4096==0 && !transfer(0,first+1+i/4096)) return 0;
+        B byte=MEM(B,DATA+(i%4096));
+        *(volatile B *)(dest+i)=byte;
+        crc^=byte;
+        for(int k=0;k<8;k++) crc=(crc>>1)^((0u-(crc&1))&0xedb88320u);
+    }
+    if(~crc!=expected) return 0;
+    for(U i=length;i<BLOCK;i+=4) *(volatile W *)(dest+i)=0;
+    for(U i=0;i<BLOCK;i+=32) __asm__ volatile("dc cvau,%0"::"r"(dest+i):"memory");
+    __asm__ volatile("dsb sy":::"memory");
+    install(slot,dest);
     return 1;
 }
