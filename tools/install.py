@@ -1,5 +1,5 @@
 """Install a flat EL0 program into an offline VeyraOS image, slots 0..9."""
-import argparse, pathlib, struct, zlib, fcntl
+import secrets, argparse, pathlib, struct, zlib, fcntl
 p=argparse.ArgumentParser()
 p.add_argument('disk',type=pathlib.Path)
 p.add_argument('index',type=int,choices=range(10))
@@ -16,4 +16,4 @@ with args.disk.open('r+b' if args.disk.exists() else 'x+b') as f:
     f.write(data)
     f.write(bytes((-len(data))%4096))
     f.seek(base)
-    f.write(struct.pack('<4sII',b'VPA1',len(data),zlib.crc32(data)))
+    f.write(struct.pack('<4sII4xQ',b'VPA1',len(data),zlib.crc32(data),secrets.randbits(63)+1))

@@ -1,13 +1,28 @@
 // Kernel-only references. EL0 never supplies a principal or a pointer.
+class Epoch {
+    version=0
+    func touch() { this.version++ }
+}
 class Resource {
+    private epoch=new Epoch()
+    func observe(clock) { this.epoch=clock }
+    func changed() { this.epoch.touch() }
+    private stable=0
+    private payload=""
+    func identity() { return this.stable }
+    func identify(id) { assert(this.stable==0 and id>0); this.stable=id }
+    func text() { return this.payload }
+    func edit(text) { this.payload=text; this.changed() }
+    func restoreCount(value) { this.counter=value; this.changed() }
+    func links() { return this.children }
     private label=""
     private counter=0
     public func count() { return this.counter }
-    func bump() { this.counter++; return this.counter }
+    func bump() { this.counter++; this.changed(); return this.counter }
     private children=array.empty(Resource)
     init(name) { this.label=name }
     public func name() { return this.label }
-    func link(child) { this.children=array.append(this.children,child) }
+    func link(child) { this.children=array.append(this.children,child); this.changed() }
     public func child(index) { return this.children[index] }
 }
 class Grant {
@@ -41,17 +56,20 @@ class Policy {
             }
             i++
         }
+        this.target.changed()
         if level!=0 { this.grants=array.append(this.grants,new Grant(actor,level)) }
         return true
     }
     func detach(actor,successor) {
-        if this.owner==actor { this.owner=successor }
+        if this.owner==actor { this.owner=successor; this.target.changed() }
         i=0
         while i<#this.grants {
-            if this.grants[i].actor==actor { this.grants=array.remove(this.grants,i); return }
+            if this.grants[i].actor==actor { this.grants=array.remove(this.grants,i); this.target.changed(); return }
             i++
         }
     }
+    func holder() { return this.owner }
+    func accessList() { return this.grants }
     func transfer(by,actor) {
         if not this.set(by,actor,0) { return false }
         this.owner=actor
@@ -77,8 +95,9 @@ class Registry {
         this.last=1
     }
     func root() { return this.system }
-    func create(name) {
-        obj=new Resource(name)
+    func create(name) { return this.adopt(new Resource(name)) }
+    func adopt(obj) {
+        if this.contains(obj) { return obj }
         this.entries=array.append(this.entries,new Entry(obj,this.system))
         this.last++
         return obj
@@ -116,6 +135,7 @@ class Registry {
             if item.exists() { item.policy.detach(obj,this.system) }
         }
         this.entries[oid-1]=null(Entry)
+        obj.changed()
         obj.destroy()
         return true
     }
@@ -128,6 +148,10 @@ class Directory {
     init(registry) { this.registry=registry }
     private func valid(name) {
         return #name>0 and not string.contains(name,".")
+    }
+    func mountEntry(parent,name,child) {
+        assert(this.valid(name) and this.registry.contains(child))
+        this.names[string(this.registry.id(parent))+"."+name]=this.registry.id(child)
     }
     func bind(by,parent,name,child) {
         if not this.valid(name) { return false }

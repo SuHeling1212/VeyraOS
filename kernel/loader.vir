@@ -1,5 +1,6 @@
+import "objects.vir"
 // Single foreground app. EL0 bytes go through an explicitly granted endpoint.
-func launch(index,registry,devices,console,screen,owner) {
+func launch(index,registry,devices,console,screen,owner,space) {
     context=native.taskCreate()
     if context==0 { return false }
     if native.loadApp(context,index)!=1 {
@@ -7,6 +8,7 @@ func launch(index,registry,devices,console,screen,owner) {
         return false
     }
     principal=registry.create("app")
+    state=null(Resource)
     rights=registry.policy(screen)
     assert(rights.set(owner,principal,2))
     running=true
@@ -18,7 +20,19 @@ func launch(index,registry,devices,console,screen,owner) {
         if event==4 {
             running=devices.write(console,principal,CPU.value())
         } else if event==6 {
-            running=CPU.reply(context,0)
+            op=CPU.value()
+            reply=0
+            if space.exists() and native.installation()!=0 and (op==1 or op==2) {
+                if not state.exists() {
+                    key="App"+string(index)+"_"+string(native.installation())
+                    if not space.has(key) {
+                        state=space.publish(key,new Resource(key))
+                    } else { state=space.entry(key) }
+                    assert(registry.policy(state).set(owner,principal,2))
+                }
+                reply=dispatchObject(registry,principal,registry.id(state),op)
+            }
+            running=CPU.reply(context,reply)
         } else if event!=1 and event!=2 {
             success=event==0
             running=false
@@ -26,5 +40,6 @@ func launch(index,registry,devices,console,screen,owner) {
     }
     assert(registry.retire(owner,principal))
     assert(native.taskRelease(context)==1)
+    if space.exists() { space.sync() }
     return success
 }

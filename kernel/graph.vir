@@ -1,0 +1,204 @@
+import "schema.vir"
+import "objects.vir"
+import "store.vir"
+
+// EL1 graph manager. Durable identity is independent of transient registry slots.
+class Graph {
+    private registry=null(Registry)
+    private tree=null(Directory)
+    private mount=null(Resource)
+    private roots={}
+    private objects=array.empty(Resource)
+    private sequence=0
+    private generation=0
+    private epoch=new Epoch()
+    private written=0
+    private scanFields=false
+    func sync() {
+        if this.scanFields or this.epoch.version!=this.written { this.checkpoint() }
+    }
+    func entry(name) {
+        if not this.has(name) { return null(Resource) }
+        return this.ref(this.roots[name])
+    }
+    init(registry,tree) {
+        this.registry=registry
+        this.tree=tree
+        admin=registry.root()
+        this.mount=registry.create("Persistent")
+        assert(tree.bind(admin,admin,"Persistent",this.mount))
+        blank=true
+        for bank in [0,1] {
+            assert(native.graphIO(0,bank)==1)
+            candidate=native.diskCheck()
+            if native.diskBlank()==0 { blank=false }
+            if candidate%2==bank and candidate>this.generation { this.generation=candidate }
+        }
+        if this.generation==0 {
+            if not blank { throw "invalid graph banks" }
+        } else {
+            assert(native.graphIO(0,this.generation%2)==1)
+            assert(native.diskCheck()==this.generation)
+            assert(native.rememberGraph()==1)
+            this.restore()
+            this.written=this.epoch.version
+        }
+    }
+    private func ref(i) {
+        if i==0 { return this.registry.root() }
+        return this.objects[i-1]
+    }
+    private func track(obj) {
+        if obj==this.registry.root() { return 0 }
+        if not obj.exists() { throw "dead graph edge" }
+        index=array.indexOf(this.objects,obj)
+        if index>=0 { return index+1 }
+        if not graphType(obj.type()) { throw "unsupported graph type" }
+        if obj.type()!="Resource" { this.scanFields=true }
+        obj.observe(this.epoch)
+        this.registry.adopt(obj)
+        if obj.identity()==0 {
+            this.sequence++
+            obj.identify(this.sequence)
+        }
+        this.objects=array.append(this.objects,obj)
+        return #this.objects
+    }
+    private func restore() {
+        input=new Stream()
+        input.limit=131072
+        assert(input.get()=="graph2")
+        this.sequence=number(input.get())
+        count=number(input.get())
+        // Pass one creates exactly one instance for every reachable identity.
+        for (i=0;i<count;i++) {
+            kind=input.get()
+            obj=instantiate(kind,input.get())
+            if kind!="Resource" { this.scanFields=true }
+            this.registry.adopt(obj)
+            restoreFields(input,obj)
+            obj.observe(this.epoch)
+            obj.identify(number(input.get()))
+            obj.edit(input.get())
+            obj.restoreCount(number(input.get()))
+            this.objects=array.append(this.objects,obj)
+        }
+        // Pass two resolves forward references, cycles and authorization edges.
+        admin=this.registry.root()
+        for item in this.objects {
+            n=number(input.get())
+            for (j=0;j<n;j++) { item.link(this.ref(number(input.get()))) }
+            policy=this.registry.policy(item)
+            owner=this.ref(number(input.get()))
+            if owner!=admin { assert(policy.transfer(admin,owner)) }
+            m=number(input.get())
+            for (k=0;k<m;k++) {
+                actor=this.ref(number(input.get()))
+                level=number(input.get())
+                assert(policy.set(owner,actor,level))
+            }
+
+        }
+        total=number(input.get())
+        for (r=0;r<total;r++) {
+            name=input.get()
+            slot=number(input.get())
+            this.roots[name]=slot
+            this.tree.mountEntry(this.mount,name,this.ref(slot))
+        }
+    }
+    func has(name) { return map.contains(this.roots,name) }
+    func publish(name,obj) {
+        if this.has(name) or #name==0 or string.contains(name,".") { throw "invalid graph entry" }
+        if obj==this.registry.root() { throw "cannot publish system root" }
+        slot=this.track(obj)
+        this.roots[name]=slot
+        try { this.checkpoint() } catch err {
+            this.roots=map.remove(this.roots,name)
+            throw err
+        }
+        this.tree.mountEntry(this.mount,name,obj)
+        return obj
+    }
+    func unlink(name) {
+        if not this.has(name) { return false }
+        this.roots=map.remove(this.roots,name)
+        this.epoch.touch()
+        return this.tree.unlink(this.registry.root(),this.mount,name)
+    }
+    func checkpoint() {
+        // Trace into a new dense table. Runtime references are never cloned.
+        old=this.objects
+        previous=this.roots
+        this.objects=array.empty(Resource)
+        this.roots={}
+        try {
+            for key in previous {
+                target=old[previous[key]-1]
+                if target.exists() { this.roots[key]=this.track(target) }
+            }
+            this.writeGraph()
+        } catch e {
+            this.objects=old
+            this.roots=previous
+            throw e
+        }
+    }
+    private func writeGraph() {
+        cursor=0
+        while cursor<#this.objects {
+            node=this.objects[cursor]
+            cursor++
+            for child in node.links() {
+                if child.exists() { this.track(child) }
+            }
+            p=this.registry.policy(node)
+            this.track(p.holder())
+            for grant in p.accessList() { this.track(grant.actor) }
+        }
+        output=new Stream()
+        output.limit=131072
+        output.put("graph2")
+        output.put(string(this.sequence))
+        output.put(string(#this.objects))
+        for obj in this.objects {
+            output.put(obj.type())
+            output.put(obj.name())
+            writeFields(output,obj)
+            output.put(string(obj.identity()))
+            output.put(obj.text())
+            output.put(string(obj.count()))
+        }
+        for item in this.objects {
+            edges=array.empty(Resource)
+            for edge in item.links() {
+                if edge.exists() { edges=array.append(edges,edge) }
+            }
+            output.put(string(#edges))
+            for link in edges { output.put(string(this.track(link))) }
+            policy=this.registry.policy(item)
+            output.put(string(this.track(policy.holder())))
+            grants=policy.accessList()
+            output.put(string(#grants))
+            for g in grants {
+                output.put(string(this.track(g.actor)))
+                output.put(string(g.level))
+            }
+        }
+        output.put(string(#this.roots))
+        for name in this.roots {
+            output.put(name)
+            output.put(string(this.roots[name]))
+        }
+        if this.generation>0 and native.sameGraph(output.pos)==1 {
+            this.written=this.epoch.version
+            return
+        }
+        next=this.generation+1
+        assert(native.diskSeal(next,output.pos)==1)
+        assert(native.graphIO(1,next%2)==1)
+        assert(native.rememberGraph()==1)
+        this.generation=next
+        this.written=this.epoch.version
+    }
+}

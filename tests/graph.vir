@@ -1,0 +1,33 @@
+if not Persistent.has("Home") {
+    home=new Document("home") at Persistent.Home
+    home.edit("维瑞尔")
+    home.title="更新后的文档"
+    home.visible=false
+    home.revision=2 ** 91 / 3
+    home.bump()
+    sub=registry.create("shared")
+    home.link(sub)
+    home.link(sub)
+    sub.link(home)
+    for (j=0;j<70;j++) {
+        member=new Resource("node")
+        member.edit("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+        sub.link(member)
+    }
+    assert(registry.policy(sub).set(root,home,1))
+    assert(registry.policy(sub).transfer(root,sub))
+    Persistent.sync()
+}
+current=tree.lookup(root,"Persistent.Home")
+assert(current.child(0)==current.child(1))
+assert(current.child(0).child(0)==current)
+assert(registry.policy(current.child(0)).allows(current,1))
+assert(not registry.policy(current.child(0)).allows(current,2))
+assert(registry.policy(current.child(0)).allows(current.child(0),3))
+assert(current.text()=="维瑞尔" and current.count()==1)
+io.println(current.identity())
+assert(current.child(0).child(70).text()=="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+assert(current.type()=="Document")
+assert(current.reflectGet("title","")=="更新后的文档")
+assert(current.reflectGet("revision",0)==2 ** 91 / 3)
+assert(not current.reflectGet("visible",true))
