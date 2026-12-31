@@ -140,9 +140,6 @@ assert(not out.allows(worker,1))
 assert(not out.allows(registry.create("worker"),1))
 io.println("K11 independent lifetime")
 io.println("K12 object RPC")
-assert(native.diskInit()==1)
-assert(native.diskIO(0,0)==1)
-io.println("K13 VirtIO")
 class Note {
     title=""
     amount=0
@@ -153,25 +150,35 @@ class Note {
         this.enabled=true
     }
 }
-Workspace=new Store()
-if not Workspace.has("Docs.Note") {
-    saved=new Note("维瑞尔") at Workspace.Docs.Note
-    io.println("created")
-} else { io.println("restored") }
-note=Workspace.load("Docs.Note",new Note(""))
-assert(note.title=="维瑞尔" and note.amount==2 ** 100 / 3 and note.enabled)
-io.println("K14 at")
-if not Workspace.has("Docs.Keep") {
-    keep=new Note("keep") at Workspace.Docs.Keep
-    io.println("checkpoint")
-} else { io.println("stable") }
-assert(Workspace.load("Docs.Keep",new Note("")).title=="keep")
-io.println("K15 recovery")
-pending=false
 Persistent=null(Graph)
-if native.graphAvailable()==1 {
-    Persistent=new Graph(registry,tree)
+storageReady=false
+try {
+    if native.diskInit()!=1 { throw "disk unavailable" }
+    io.println("K13 VirtIO")
+    Workspace=new Store()
+    if native.graphAvailable()==1 {
+        Persistent=new Graph(registry,tree)
+    }
+    if not Workspace.has("Docs.Note") {
+        saved=new Note("维瑞尔") at Workspace.Docs.Note
+        io.println("created")
+    } else { io.println("restored") }
+    note=Workspace.load("Docs.Note",new Note(""))
+    assert(note.title=="维瑞尔" and note.amount==2 ** 100 / 3 and note.enabled)
+    io.println("K14 at")
+    if not Workspace.has("Docs.Keep") {
+        keep=new Note("keep") at Workspace.Docs.Keep
+        io.println("checkpoint")
+    } else { io.println("stable") }
+    assert(Workspace.load("Docs.Keep",new Note("")).title=="keep")
+    io.println("K15 recovery")
+    storageReady=true
+} catch reason {
+    Persistent=null(Graph)
+    io.println(reason)
+    io.println("recovery console")
 }
+pending=false
 jobs=new Jobs()
 command=0
 recipient=null(Job)
@@ -195,7 +202,7 @@ while true {
                 slot=byte-48
                 job=jobs.find(slot)
                 if command==0 {
-                    if not jobs.start(slot,registry,screen) { io.println("app rejected") }
+                    if not storageReady or not jobs.start(slot,registry,screen) { io.println("app rejected") }
                 } else if not job.exists() { io.println("no job") }
                 else if command==105 or command==99 { recipient=job; extra=command }
                 else if command==100 { job.destination=null(Job); io.println("disconnected") }

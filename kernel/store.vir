@@ -14,9 +14,10 @@ class Stream {
         }
     }
     func get() {
+        if this.pos+2>this.limit { throw "missing record" }
         size=native.diskGet(this.pos)+256*native.diskGet(this.pos+1)
         this.pos+=2
-        assert(this.pos+size<=this.limit)
+        if this.pos+size>this.limit { throw "truncated record" }
         bytes=array.fill(size,0)
         for (i=0;i<size;i++) {
             bytes[i]=native.diskGet(this.pos)
@@ -43,8 +44,9 @@ class Store {
         if this.generation==0 and not blank { throw "invalid object disk" }
         if this.generation>0 {
             if native.diskIO(0,this.generation%2)!=1 { throw "disk read failed" }
-            assert(native.diskCheck()==this.generation)
+            if native.diskCheck()!=this.generation { throw "store changed" }
             input=new Stream()
+            input.limit=native.diskEnd()
             count=number(input.get())
             for (i=0;i<count;i++) {
                 key=input.get()
@@ -67,7 +69,7 @@ class Store {
             output.put(values[i])
         }
         next=this.generation+1
-        assert(native.diskSeal(next,output.pos)==1)
+        if native.diskSeal(next,output.pos)!=1 { throw "store generation exhausted" }
         if native.diskIO(1,next%2)!=1 { throw "disk write failed" }
         if native.diskIO(4,0)!=1 { throw "disk flush failed" }
         this.generation=next

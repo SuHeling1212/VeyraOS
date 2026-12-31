@@ -29,7 +29,7 @@ class Graph {
         assert(tree.bind(admin,admin,"Persistent",this.mount))
         blank=true
         for bank in [0,1] {
-            assert(native.graphIO(0,bank)==1)
+            if native.graphIO(0,bank)!=1 { throw "graph read failed" }
             candidate=native.diskCheck()
             if native.diskBlank()==0 { blank=false }
             if candidate%2==bank and candidate>this.generation { this.generation=candidate }
@@ -37,8 +37,8 @@ class Graph {
         if this.generation==0 {
             if not blank { throw "invalid graph banks" }
         } else {
-            assert(native.graphIO(0,this.generation%2)==1)
-            assert(native.diskCheck()==this.generation)
+            if native.graphIO(0,this.generation%2)!=1 { throw "graph reread failed" }
+            if native.diskCheck()!=this.generation { throw "graph changed" }
             assert(native.rememberGraph()==1)
             this.restore()
             this.written=this.epoch.version
@@ -46,6 +46,7 @@ class Graph {
     }
     private func ref(i) {
         if i==0 { return this.registry.root() }
+        if i<1 or i>#this.objects or math.floor(i)!=i { throw "invalid graph reference" }
         return this.objects[i-1]
     }
     private func track(obj) {
@@ -66,8 +67,8 @@ class Graph {
     }
     private func restore() {
         input=new Stream()
-        input.limit=131072
-        assert(input.get()=="graph2")
+        input.limit=native.diskEnd()
+        if input.get()!="graph2" { throw "invalid graph version" }
         this.sequence=number(input.get())
         count=number(input.get())
         // Pass one creates exactly one instance for every reachable identity.
@@ -195,8 +196,8 @@ class Graph {
             return
         }
         next=this.generation+1
-        assert(native.diskSeal(next,output.pos)==1)
-        assert(native.graphIO(1,next%2)==1)
+        if native.diskSeal(next,output.pos)!=1 { throw "graph generation exhausted" }
+        if native.graphIO(1,next%2)!=1 { throw "graph write failed" }
         assert(native.rememberGraph()==1)
         this.generation=next
         this.written=this.epoch.version

@@ -166,3 +166,4 @@ U virel_u64_1_sameGraph(U end) {
     return 1;
 }
 U virel_u64_0_installation(void) { return MEM(U,96); }
+U virel_u64_0_diskEnd(void) { return MEM(W,DATA+8); }

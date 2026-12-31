@@ -15,7 +15,7 @@ fi
 if test "${VEYRA_TEST_GRAPH:-0}" = 1; then
     mkdir -p build/check
     cp kernel/*.vir build/check/
-    sed "/Persistent=new Graph/r tests/graph.vir" kernel/main.vir >build/check/main.vir
+    sed "/io.println(\"K15 recovery\")/r tests/graph.vir" kernel/main.vir >build/check/main.vir
     entry=build/check/main.vir
 fi
 if test "${VEYRA_TEST_ARENA:-0}" = 1; then
