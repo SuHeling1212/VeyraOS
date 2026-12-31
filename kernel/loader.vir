@@ -15,8 +15,48 @@ class Job extends Resource {
     state=null(Resource)
     inbox=[]
     destination=null(Job)
+    peer=null(Job)
+    private pages=[]
+    func revokePages() {
+        if this.peer.exists() {
+            for (n=1;n<=256;n++) {
+                if this.pages[n]!=0 { native.frameRevoke(this.peer.context,n,this.pages[n]) }
+            }
+        }
+        this.peer=null(Job)
+    }
+    func releasePages() {
+        for id in this.pages {
+            if id!=0 { assert(native.frameFree(id)==1) }
+        }
+    }
+    private func memoryOp(op) {
+        n=op%1000
+        if n<1 or n>256 { return 0 }
+        id=this.pages[n]
+        if op<63000 {
+            if id!=0 { return 0 }
+            fresh=native.frameAlloc()
+            if fresh==0 { return 0 }
+            if native.frameMap(this.context,n,fresh)==0 {
+                assert(native.frameFree(fresh)==1)
+                return 0
+            }
+            this.pages[n]=fresh
+            return 1
+        }
+        if id==0 { return 0 }
+        if op<64000 {
+            assert(native.frameFree(id)==1)
+            this.pages[n]=0
+            return 1
+        }
+        if not this.peer.exists() { return 0 }
+        return native.frameMap(this.peer.context,n,id)
+    }
     init(index,handle) {
         super("app")
+        this.pages=array.fill(257,0)
         this.slot=index
         this.context=handle
         this.installation=native.installation()
@@ -39,7 +79,8 @@ class Job extends Resource {
     func invoke(op,registry,space) {
         if op==3 { this.waiting=true; return }
         reply=0
-        if op>=256 and op<=511 {
+        if op>=62000 and op<=64256 { reply=this.memoryOp(op) }
+        else if op>=256 and op<=511 {
             if this.destination.exists() and this.destination.enqueue(op-256) { reply=1 }
         } else if op>=1000 and op<=61000 {
             this.wake=native.clockMillis()+op-1000
@@ -82,6 +123,7 @@ class Jobs {
         if pos<this.cursor { this.cursor-- }
         registry.policy(screen).detach(j,registry.root())
         if j.state.exists() { registry.policy(j.state).detach(j,registry.root()) }
+        j.releasePages()
         assert(native.taskRelease(j.context)==1)
         j.destroy()
         if space.exists() {

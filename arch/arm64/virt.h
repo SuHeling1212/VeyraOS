@@ -147,3 +147,12 @@ U virel_u64_0_clockMillis(void) {
     __asm__ volatile("isb; mrs %0,cntvct_el0; mrs %1,cntfrq_el0":"=r"(now),"=r"(hz));
     return now/hz*1000+(now%hz)*1000/hz;
 }
+// Remove only the mapping made by this grant, never a replacement page.
+U virel_u64_3_frameRevoke(U task,U n,U id) {
+    U s=taskSlot(task);
+    if(!s || !n || n>256 || !id) return 0;
+    for(U i=0;i<6144;i++)
+        if(FRAME_ID(i)==id && GRANT(s,n)==descriptor(i))
+            return virel_u64_2_frameUnmap(task,n);
+    return 0;
+}

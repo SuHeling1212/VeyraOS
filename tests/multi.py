@@ -25,7 +25,28 @@ with tempfile.TemporaryDirectory() as tmp:
         ([1], 'CPU.invoke(1300); io.println(77); CPU.invoke(3)'),
         ([2], 'CPU.invoke(3); CPU.invoke(321); CPU.invoke(3); io.println(CPU.invoke(322))'),
         ([3], 'CPU.invoke(3); io.readKey()'),
-        (range(4,10), 'io.println(CPU.invoke(3))'),
+        ([4], """assert(CPU.invoke(62000)==0)
+                 assert(CPU.invoke(62257)==0)
+                 assert(CPU.invoke(62256)==1)
+                 assert(CPU.invoke(62256)==0)
+                 assert(Shared.load(131072)==0)
+                 Shared.store(131072,999)
+                 assert(CPU.invoke(63256)==1)
+                 assert(CPU.invoke(62256)==1)
+                 assert(Shared.load(131072)==0)
+                 Shared.store(131072,789)
+                 assert(CPU.invoke(64256)==0)
+                 io.println(41)
+                 CPU.invoke(3)
+                 io.println(CPU.invoke(64256))
+                 CPU.invoke(3)
+                 io.println(Shared.load(131072))"""),
+        ([5], """CPU.invoke(3)
+                 io.println(Shared.load(131072))
+                 Shared.store(131072,123)
+                 CPU.invoke(3)
+                 io.println(Shared.load(131072))"""),
+        (range(6,10), 'io.println(CPU.invoke(3))'),
     ]:
         src.write_text(code)
         sp.run([os.environ.get('VIRELC','../repo/virelc'),'--target','arm64-el0',
@@ -46,23 +67,37 @@ with tempfile.TemporaryDirectory() as tmp:
             command('s1','sleeping')
             expect('77')
             command('3')
-            for i in [2,*range(4,10)]:
+            command('4','41')
+            for i in [2,*range(5,10)]:
                 command(str(i))
                 command('s'+str(i),'waiting')
             command('s1','waiting')
             command('s3','waiting')
             command('i3x','queued','app rejected')
             command('i1x','queued','app exited')
-            command('c24','connected')
+            command('m45','connected')
+            command('i4x','queued','1')
+            command('i5x','queued','789')
+            command('u4','unmapped')
+            command('i5x','queued','app rejected')
+            command('i4x','queued','123','app exited')
+            command('4','41')
+            command('5')
+            command('m45','connected')
+            command('i4x','queued','1')
+            command('i5x','queued','789')
+            command('k4','killed')
+            command('i5x','queued','app rejected')
+            command('c26','connected')
             command('i2x','queued','65','app exited')
-            command('4')
-            command('s4','waiting')
+            command('6')
+            command('s6','waiting')
             command('i2x','queued','0','app exited')
-            command('p4','paused')
-            command('i4Z','queued')
-            command('s4','paused')
-            command('r4','resumed','90','app exited')
-            for i in range(5,10):
+            command('p6','paused')
+            command('i6Z','queued')
+            command('s6','paused')
+            command('r6','resumed','90','app exited')
+            for i in range(7,10):
                 command('k'+str(i),'killed')
             command('k0','killed')
             command('s0','no job')
