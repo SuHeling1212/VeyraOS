@@ -146,7 +146,7 @@ class Graph {
         index=array.indexOf(this.objects,obj)
         if index>=0 { return index+1 }
         if not graphType(obj.type()) { throw "unsupported graph type" }
-        if obj.type()!="Resource" and obj.type()!="AppRecord" { this.scanFields=true }
+        if obj.type()!="Resource" and obj.type()!="AppRecord" and obj.type()!="User" { this.scanFields=true }
         obj.observe(this.epoch)
         this.registry.adopt(obj)
         if obj.identity()==0 {
@@ -166,7 +166,7 @@ class Graph {
         for (i=0;i<count;i++) {
             kind=input.get()
             obj=instantiate(kind,input.get())
-            if kind!="Resource" and kind!="AppRecord" { this.scanFields=true }
+            if kind!="Resource" and kind!="AppRecord" and kind!="User" { this.scanFields=true }
             this.registry.adopt(obj)
             restoreFields(input,obj)
             obj.observe(this.epoch)

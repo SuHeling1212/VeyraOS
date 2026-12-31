@@ -1,3 +1,4 @@
+import "sessions.vir"
 import "records.vir"
 import "objects.vir"
 import "graph.vir"
@@ -5,6 +6,7 @@ import "drivers.vir"
 
 // One live incarnation per disk slot. Never treat a slot number as authority.
 class Job extends Resource {
+    session=null(Session)
     public func persistentActor() { return false }
     context=0
     slot=0
@@ -108,7 +110,7 @@ class Job extends Resource {
             if this.destination.exists() and this.destination.enqueue(op-256) { reply=1 }
         } else if space.exists() and this.installation!=0 and (op==1 or op==2) {
             if not this.state.exists() {
-                key="App"+string(this.slot)+"_"+string(this.installation)
+                key=this.session.prefix+"App"+string(this.slot)+"_"+string(this.installation)
                 if not space.has(key) { this.state=space.publish(key,new Resource(key)) }
                 else { this.state=space.entry(key) }
                 assert(registry.policy(this.state).set(registry.root(),this,2))
@@ -141,7 +143,7 @@ class Thread {
     }
     func answer(value) { assert(native.reply(this.context,value)==1) }
     func runnable(devices) {
-        if this.result!=0 or this.job.paused or this.joining!=0 or this.waitSlot>=0 { return false }
+        if not this.job.session.awake or this.result!=0 or this.job.paused or this.joining!=0 or this.waitSlot>=0 { return false }
         if this.receiveEpoch!=0 {
             received=0
             if this.receiveEpoch==this.job.networkEpoch {
@@ -186,8 +188,8 @@ class Jobs {
             t.answer(0)
             return
         }
-        if not this.start(slot,registry,screen) { t.answer(0); return }
-        child=this.find(slot)
+        if not this.start(slot,registry,screen,j.session) { t.answer(0); return }
+        child=this.find(slot,j.session)
         child.parentJob=j
         j.childResult[slot]=-1
         t.answer(registry.id(child))
@@ -217,12 +219,19 @@ class Jobs {
             }
         }
     }
-    func find(slot) {
-        for j in this.active { if j.slot==slot { return j } }
+    func find(slot,session) {
+        for j in this.active { if j.slot==slot and j.session==session { return j } }
         return null(Job)
     }
-    func start(slot,registry,screen) {
-        if this.find(slot).exists() { return false }
+    func logout(session,registry,space) {
+        for (slot=0;slot<10;slot++) {
+            j=this.find(slot,session)
+            if j.exists() and j.session==session { this.finish(j,registry,space,3) }
+        }
+    }
+    func start(slot,registry,screen,session) {
+        if not session.exists() or not session.awake { return false }
+        if this.find(slot,session).exists() { return false }
         ctx=native.taskCreate()
         if ctx==0 { return false }
         if native.loadApp(ctx,slot)!=1 {
@@ -230,6 +239,7 @@ class Jobs {
             return false
         }
         j=new Job(slot,ctx)
+        j.session=session
         registry.adopt(j)
         assert(registry.policy(screen).set(registry.root(),j,2))
         this.active=array.append(this.active,j)
@@ -325,6 +335,15 @@ class Jobs {
         } else if op==7 { t.answer(registry.id(t.job)) }
         else if op==8 { t.answer(native.clockMillis()) }
         else if op==9 { t.answer(devices.wallTime(t.job)) }
+        else if op==77 {
+            color=t.job.session.user.reflectGet("accent",6)
+            if color<1 or color>7 { color=6 }
+            t.answer(color)
+        }
+        else if op==76 {
+            if t.job.messageReady() { t.answer(returnText(t.job.context,t.job.session.user.name(),511)) }
+            else { t.answer(0) }
+        }
         else if op==28 { t.readingKey=true }
         else if op==26 {
             written=0
@@ -340,7 +359,7 @@ class Jobs {
         else if (op>=12 and op<=18) or op==27 or op==74 or op==75 {
             result=0
             if space.exists() and t.job.installation!=0 and t.job.recordReady(op) {
-                prefix="I"+string(t.job.slot)+"_"+string(t.job.installation)
+                prefix=t.job.session.prefix+"I"+string(t.job.slot)+"_"+string(t.job.installation)
                 try {
                     result=t.selection.invoke(op,t.job,t.job.context,prefix,registry,space)
                     if result!=0 { t.job.recordsUsed=true }
@@ -399,7 +418,7 @@ class Jobs {
             if j.runnable(devices) {
                 batch=array.append(batch,j)
                 if #batch==width { break }
-            } else if not j.job.paused and j.wake!=0 {
+            } else if j.job.session.awake and not j.job.paused and j.wake!=0 {
                 left=j.wake-native.clockMillis()
                 if left<delay { delay=left }
             }

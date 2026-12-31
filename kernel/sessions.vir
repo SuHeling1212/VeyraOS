@@ -1,0 +1,105 @@
+import "objects.vir"
+import "schema.vir"
+import "graph.vir"
+
+// The serial operator selects a profile. A session is never serialized.
+class Session extends Resource {
+    user=null(Resource)
+    awake=false
+    started=false
+    prefix=""
+    public func persistentActor() { return false }
+    init(person,prefix) {
+        super("session")
+        this.user=person
+        this.prefix=prefix
+    }
+}
+
+class Sessions {
+    private live=array.empty(Session)
+    private admin=null(Resource)
+    private position=0
+    current=null(Session)
+    init(registry,space) {
+        this.admin=registry.create("console administration")
+        for (n=0;n<10;n++) { this.live=array.append(this.live,null(Session)) }
+        assert(this.select(0,registry,space))
+    }
+    func privileged(registry) {
+        return this.current.exists() and this.current.awake and registry.policy(this.admin).allows(this.current.user,2)
+    }
+    func suspend() {
+        if this.current.exists() { this.current.awake=false }
+    }
+    func select(n,registry,space) {
+        if n<0 or n>9 { return false }
+        if not this.live[n].exists() {
+            label="user"+string(n)
+            prefix=label+"_"
+            if n==0 { label="local"; prefix="" }
+            path="Users."+label
+            person=null(Resource)
+            if space.exists() { person=space.entry(path) }
+            if person.exists() {
+                if person.type()!="User" or person.name()!=label { return false }
+            } else {
+                person=new User(label)
+                // Preserve diskless recovery and avoid a write on ordinary boot.
+                registry.adopt(person)
+                if n!=0 and space.exists() {
+                    try { space.publish(path,person) }
+                    catch err { registry.retire(registry.root(),person); return false }
+                }
+            }
+            if n==0 { assert(registry.policy(this.admin).set(registry.root(),person,2)) }
+            session=new Session(person,prefix)
+            registry.adopt(session)
+            assert(registry.policy(session).transfer(registry.root(),person))
+            this.live[n]=session
+        }
+        this.suspend()
+        this.position=n
+        this.current=this.live[n]
+        this.current.awake=true
+        return true
+    }
+    func startup() {
+        if not this.current.exists() or this.current.started { return -1 }
+        this.current.started=true
+        n=this.current.user.reflectGet("startupSlot",0)
+        if n<0 or n>9 { return -1 }
+        return n
+    }
+    func configure(space,n,theme) {
+        if not space.exists() or n< -1 or n>9 { return false }
+        person=this.current.user
+        field="startupSlot"
+        if theme {
+            if n<1 or n>7 { return false }
+            field="accent"
+        }
+        previous=person.reflectGet(field,0)
+        if not person.reflectSet(field,n) { return false }
+        person.changed()
+        path="Users."+person.name()
+        try {
+            if not space.has(path) { space.publish(path,person) }
+            else { space.sync() }
+        } catch err {
+            assert(person.reflectSet(field,previous))
+            person.changed()
+            return false
+        }
+        return true
+    }
+    func close(registry) {
+        if not this.current.exists() { return }
+        this.suspend()
+        person=this.current.user
+        assert(registry.retire(person,this.current))
+        this.live[this.position]=null(Session)
+        this.current=null(Session)
+        if person.identity()==0 { assert(registry.retire(registry.root(),person)) }
+    }
+}

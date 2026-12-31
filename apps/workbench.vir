@@ -62,6 +62,8 @@ func key() {
     return v
 }
 class Desk {
+    user=""
+    accent="36m"
     names=[""]
     title=""
     text=""
@@ -238,7 +240,7 @@ class Desk {
         if row>15 { top=row-14 }
         mark=""
         if this.dirty { mark=" *" }
-        panel=esc("?25l")+atRow(1,1)+esc("2K")+esc("1;36m")+" VEYRA   /   "+clip(this.title,32)+mark+atRow(1,58)+"OBJECTS"+esc("0m")
+        panel=esc("?25l")+atRow(1,1)+esc("2K")+esc("1;"+this.accent)+ " VEYRA  "+this.user+" / "+clip(this.title,32)+mark+atRow(1,58)+"OBJECTS"+esc("0m")
         scroll=0
         if this.selected>14 { scroll=this.selected-14 }
         for (j=0;j<15;j++) {
@@ -248,12 +250,12 @@ class Desk {
             if j==0 { panel=panel+"Applications" }
             else if j+scroll<#this.names {
                 if this.tree and j+scroll==this.selected { panel=panel+esc("7m")+" >" }
-                else if this.names[j+scroll]==this.title { panel=panel+esc("36m")+" >" }
+                else if this.names[j+scroll]==this.title { panel=panel+esc(this.accent)+" >" }
                 else { panel=panel+"  " }
                 panel=panel+clip(this.names[j+scroll],18)+esc("0m")
             }
         }
-        panel=panel+atRow(17,1)+esc("2K")+esc("1;36m")+" TERMINAL"+esc("0m")+atRow(18,1)+esc("2K")+" "+clip(this.note,76)
+        panel=panel+atRow(17,1)+esc("2K")+esc("1;"+this.accent)+" TERMINAL"+esc("0m")+atRow(18,1)+esc("2K")+" "+clip(this.note,76)
         prompt=this.command
         while #string.encode(prompt)>72 { prompt=string.slice(prompt,1,#prompt) }
         panel=panel+atRow(19,1)+esc("2K")+" > "+prompt+atRow(21,1)+esc("2K")+esc("7m")+" Tab  Terminal   ^T Tree   ^S Save   ^Z Undo   Arrows Move   ^] Detach "+esc("0m")
@@ -268,6 +270,9 @@ class Desk {
 }
 for (page=1;page<=8;page++) { assert(CPU.invoke(62000+page)==1) }
 desk=new Desk()
+assert(CPU.invoke(76)==1)
+desk.user=receiveText()
+desk.accent=string(30+CPU.invoke(77))+"m"
 desk.list()
 out(esc("2J"))
 while desk.running {
