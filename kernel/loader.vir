@@ -263,7 +263,7 @@ class Jobs {
             try { space.sync() } catch err { io.println("checkpoint failed") }
         }
     }
-    private func syscall(t,registry,screen,space) {
+    private func syscall(t,registry,screen,space,devices) {
         op=native.eventValue(t.context)
         if op==3 { t.waiting=true }
         else if op==5 { this.spawn(t,false) }
@@ -271,6 +271,8 @@ class Jobs {
             if t.parent==0 { t.answer(0) }
             else { t.answer(t.context) }
         } else if op==7 { t.answer(registry.id(t.job)) }
+        else if op==8 { t.answer(native.clockMillis()) }
+        else if op==9 { t.answer(devices.wallTime(t.job)) }
         else if op>=100 and op<110 { this.launchChild(t,op-100,registry,screen) }
         else if op>=110 and op<120 { this.waitChild(t,op-110) }
         else if op>=65536 { this.join(t,op-65536) }
@@ -286,7 +288,7 @@ class Jobs {
         if event==4 and devices.write(console,j,native.eventValue(t.context)) { return }
         if event==7 { this.spawn(t,true); return }
         if event==6 {
-            try { this.syscall(t,registry,screen,space); return }
+            try { this.syscall(t,registry,screen,space,devices); return }
             catch err { io.println("app service error") }
         }
         if t.parent!=0 { this.exited(t,event); return }

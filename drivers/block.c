@@ -10,11 +10,9 @@ typedef unsigned char B;
 #define fence() __asm__ volatile("dmb sy" ::: "memory")
 #define DATA 4096
 #define CAP (128UL*1024)
-U virel_u64_0_diskInit(void) {
-    U dev=0xa000000;
-    for(;dev<0xa004000;dev+=512)
-        if(REG(0)==0x74726976 && REG(4)==2 && REG(8)==2) break;
-    if(dev>=0xa004000) return 0;
+U virel_u64_1_diskInit(U dev) {
+    if(dev<0xa000000 || dev>=0xa004000 || dev%512) return 0;
+    if(REG(0)!=0x74726976 || REG(4)!=2 || REG(8)!=2) return 0;
     for(U i=0;i<8192;i+=8) MEM(U,i)=0;
     MEM(U,0)=dev;
     REG(112)=0;

@@ -1,0 +1,96 @@
+// FDT version 17, QEMU virt topology. Root bus uses two address and size
+// cells. A child of any other bus must not be interpreted as a physical port.
+class Board {
+    cpus=[false,false,false,false]
+    ports=[]
+    clock=false
+    private func text(start,end) {
+        data=[]
+        pos=start
+        while pos<end and pos-start<=127 {
+            octet=native.fdtByte(pos)
+            if octet==0 { return string.decode(data) }
+            if octet>127 { throw "non-ASCII device name" }
+            data=array.append(data,octet)
+            pos++
+        }
+        throw "invalid device name"
+    }
+    private func align(n) { return math.floor((n+3)/4)*4 }
+    func scan() {
+        total=native.fdtCell(4)
+        cursor=native.fdtCell(8)
+        strings=native.fdtCell(12)
+        limit=cursor+native.fdtCell(36)
+        end=strings+native.fdtCell(32)
+        if native.fdtCell(0)!=0xd00dfeed or native.fdtCell(20)!=17 or total>1048576 { throw "invalid device tree" }
+        if cursor<40 or cursor%4!=0 or limit>strings or end>total or limit-cursor>131072 { throw "invalid device tree bounds" }
+        names=array.fill(17,"")
+        types=array.fill(17,"")
+        regs=array.fill(17,0)
+        lengths=array.fill(17,0)
+        enabled=array.fill(17,true)
+        depth=0
+        rootSeen=false
+        addressCells=0
+        sizeCells=0
+        while cursor+4<=limit {
+            tag=native.fdtCell(cursor)
+            cursor+=4
+            if tag==1 {
+                if depth==0 and rootSeen { throw "duplicate root" }
+                rootSeen=true
+                depth++
+                if depth>16 { throw "device nesting" }
+                names[depth]=this.text(cursor,limit)
+                cursor=this.align(cursor+#names[depth]+1)
+                types[depth]=""
+                regs[depth]=0
+                lengths[depth]=0
+                enabled[depth]=enabled[depth-1]
+            } else if tag==3 {
+                if depth==0 or cursor+8>limit { throw "device property" }
+                length=native.fdtCell(cursor)
+                key=this.text(strings+native.fdtCell(cursor+4),end)
+                cursor+=8
+                if cursor+length>limit { throw "device value" }
+                if key=="status" {
+                    state=this.text(cursor,cursor+length)
+                    enabled[depth]=enabled[depth-1] and (state=="okay" or state=="ok")
+                } else if key=="compatible" { types[depth]=this.text(cursor,cursor+length) }
+                else if key=="reg" { regs[depth]=cursor; lengths[depth]=length }
+                else if depth==1 and key=="#address-cells" and length==4 { addressCells=native.fdtCell(cursor) }
+                else if depth==1 and key=="#size-cells" and length==4 { sizeCells=native.fdtCell(cursor) }
+                cursor=this.align(cursor+length)
+            } else if tag==2 {
+                if depth==0 { throw "unbalanced device tree" }
+                offset=regs[depth]
+                if enabled[depth] and depth==2 and lengths[depth]==16 {
+                    if native.fdtCell(offset)==0 and native.fdtCell(offset+8)==0 {
+                        base=native.fdtCell(offset+4)
+                        span=native.fdtCell(offset+12)
+                        if types[depth]=="virtio,mmio" and span==512 and base>=0xa000000 and base<0xa004000 and base%512==0 {
+                            if not array.contains(this.ports,base) { this.ports=array.append(this.ports,base) }
+                        }
+                        if types[depth]=="arm,pl031" and base==0x9010000 and span==4096 { this.clock=true }
+                    }
+                }
+                if enabled[depth] and depth==3 and names[2]=="cpus" and lengths[depth]==4 and types[depth]=="arm,cortex-a57" {
+                    id=native.fdtCell(offset)
+                    if id<4 { this.cpus[id]=true }
+                }
+                depth--
+            } else if tag==9 {
+                if depth!=0 or addressCells!=2 or sizeCells!=2 or not this.cpus[0] { throw "unsupported device tree" }
+                return
+            } else if tag!=4 { throw "invalid device token" }
+        }
+        throw "missing device tree end"
+    }
+    func disk() {
+        for base in this.ports {
+            if native.diskInit(base)==1 { return true }
+        }
+        return false
+    }
+}

@@ -1,3 +1,4 @@
+import "board.vir"
 import "power.vir"
 import "schema.vir"
 import "graph.vir"
@@ -11,7 +12,12 @@ assert(native.earlyInit()==1)
 assert(native.boardInit()==1)
 assert(native.primary()==1)
 io.println("K1 VeyraOS EL1")
+board=new Board()
+detected=false
+try { board.scan(); detected=true }
+catch boardError { io.println(boardError) }
 for (core=1;core<=3;core++) {
+    if not detected or not board.cpus[core] { break }
     if native.startCore(core,native.coreDescriptor(core))==0 { break }
 }
 probe=native.taskCreate()
@@ -121,6 +127,13 @@ assert(registry.id(replacement)>old)
 assert(not registry.resolve(root,old,1).exists())
 io.println("K9 object space")
 tree=new Directory(registry)
+clockNode=null(Resource)
+if detected and board.clock {
+    clockNode=registry.create("clock")
+    devices.attachClock(registry.policy(clockNode))
+    assert(tree.bind(root,root,"Clock",clockNode))
+    assert(devices.wallTime(alice)==0)
+}
 workspace=registry.create("Workspace")
 assert(tree.bind(root,root,"Workspace",workspace))
 assert(tree.bind(root,workspace,"Output",screen))
@@ -155,7 +168,7 @@ class Note {
 Persistent=null(Graph)
 storageReady=false
 try {
-    if native.diskInit()!=1 { throw "disk unavailable" }
+    if not detected or not board.disk() { throw "disk unavailable" }
     io.println("K13 VirtIO")
     Workspace=new Store()
     if native.graphAvailable()==1 {
@@ -220,6 +233,14 @@ while true {
                 } else if not job.exists() { io.println("no job") }
                 else if command==101 or command==120 or command==105 or command==99 or command==109 { recipient=job; extra=command }
                 else if command==117 { job.revokePages(); io.println("unmapped") }
+                else if command==116 or command==118 {
+                    if clockNode.exists() {
+                        access=0
+                        if command==116 { access=1 }
+                        assert(registry.policy(clockNode).set(root,job,access))
+                        io.println("updated")
+                    } else { io.println("no clock") }
+                }
                 else if command==100 { job.destination=null(Job); io.println("disconnected") }
                 else if command==112 { job.paused=true; io.println("paused") }
                 else if command==114 { job.paused=false; io.println("resumed") }
@@ -227,7 +248,7 @@ while true {
                 else if command==104 { job.quantum=125000; io.println("high") }
                 else if command==108 { job.quantum=62500; io.println("normal") }
                 else { io.println(jobs.status(job)) }
-            } else if command==0 and (byte==101 or byte==120 or byte==33 or byte==109 or byte==117 or byte==99 or byte==100 or byte==105 or byte==112 or byte==114 or byte==107 or byte==104 or byte==108 or byte==115) {
+            } else if command==0 and (byte==116 or byte==118 or byte==101 or byte==120 or byte==33 or byte==109 or byte==117 or byte==99 or byte==100 or byte==105 or byte==112 or byte==114 or byte==107 or byte==104 or byte==108 or byte==115) {
                 command=byte
                 pending=true
             } else { io.println("app rejected") }

@@ -22,7 +22,18 @@ class Serial extends Driver {
         assert(not old.exists() and this.port.exists())
     }
 }
+class WallClock extends Driver {
+    func ready() { return true }
+    func receive() { return native.clockSeconds() }
+}
 class Devices {
+    private clockSlot=-1
+    func attachClock(policy) { this.clockSlot=this.register(new WallClock(),policy) }
+    func wallTime(actor) {
+        value=this.read(this.clockSlot,actor)
+        if value<0 { return 0 }
+        return value+1
+    }
     private devices=array.empty(Driver)
     private policies=array.empty(Policy)
     func register(driver,policy) {

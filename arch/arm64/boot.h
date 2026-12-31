@@ -12,6 +12,8 @@ static void kernelTables(void) {
     WORD(TABLES+8)=ram|3;
     WORD(low+8*(UART>>21))=uart|3;
     WORD(uart)=UART|NX|0x403;
+    WORD(uart+16*8)=0x09010000UL|NX|0x483;
+    WORD(ram+41*8)=0x45200000UL|NX|0x785;
     WORD(low+8*(DIST>>21))=gic|3;
     WORD(gic)=DIST|NX|0x403;
     for(U i=0;i<8;i++){
@@ -71,4 +73,17 @@ U virel_u64_2_waitIRQ(U ticks,U serial) {
     }
     __asm__ volatile("dsb sy; msr icc_eoir1_el1,%0; isb"::"r"(irq):"memory");
     return irq;
+}
+
+// The host loader places the FDT in its own EL1-only read-only/XN block.
+#define FDT 0x45200000UL
+U virel_u64_1_fdtCell(U offset) {
+    if(offset>1048572 || (offset&3)) return 0;
+    return __builtin_bswap32(MMIO32(FDT+offset));
+}
+U virel_u64_1_fdtByte(U offset) {
+    return offset<1048576?*(volatile B *)(FDT+offset):256;
+}
+U virel_u64_0_clockSeconds(void) {
+    return MMIO32(0x09010000UL);
 }
