@@ -16,11 +16,11 @@ func launch(index,registry,devices,console,screen,owner,space) {
     budget=8192
     while running and budget>0 {
         budget--
-        event=CPU.resume(context,62500)
+        event=native.resume(context,62500)
         if event==4 {
-            running=devices.write(console,principal,CPU.value())
+            running=devices.write(console,principal,native.eventValue(context))
         } else if event==6 {
-            op=CPU.value()
+            op=native.eventValue(context)
             reply=0
             if space.exists() and native.installation()!=0 and (op==1 or op==2) {
                 if not state.exists() {
@@ -32,7 +32,7 @@ func launch(index,registry,devices,console,screen,owner,space) {
                 }
                 reply=dispatchObject(registry,principal,registry.id(state),op)
             }
-            running=CPU.reply(context,reply)
+            running=native.reply(context,reply)==1
         } else if event!=1 and event!=2 {
             success=event==0
             running=false

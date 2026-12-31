@@ -16,26 +16,27 @@ class Process {
         this.actor=actor
         this.context=native.taskCreate()
         assert(this.context!=0)
+        assert(native.stageProbe(native.probePage(this.context))==1)
         assert(page.attach(actor,this.context))
     }
     func step(devices,console,registry) {
         if this.done { return }
-        event=CPU.resume(this.context,6250)
+        event=native.resume(this.context,6250)
         if event==1 { this.slices++; return }
         if event==2 { this.yields++; return }
         if event==4 {
-            if devices.writeObject(console,this.actor,this.selected,registry,CPU.value()) { this.accepted++ }
+            if devices.writeObject(console,this.actor,this.selected,registry,native.eventValue(this.context)) { this.accepted++ }
             return
         }
         if event==6 {
-            op=CPU.value()
+            op=native.eventValue(this.context)
             result=dispatchObject(registry,this.actor,this.selected,op)
-            assert(CPU.reply(this.context,result))
-            assert(not CPU.reply(this.context,result))
+            assert(native.reply(this.context,result)==1)
+            assert(native.reply(this.context,result)==0)
             return
         }
         if event==5 {
-            value=CPU.value()
+            value=native.eventValue(this.context)
             // Upper half of the request space selects an object by OID.
             if value>=9223372036854775808 {
                 oid=value-9223372036854775808

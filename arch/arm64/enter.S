@@ -1,0 +1,192 @@
+// Dynamic EL0 entry and vectors. x0=handle, x1=virtual timer ticks.
+// EL1 stack stays private. Its top holds the caller's registers and VBAR.
+.text
+.balign 2048
+.Lvectors:
+.rept 8
+    b .Lpanic
+    .balign 128
+.endr
+    b .Lsync
+    .balign 128
+    b .Lirq
+    .balign 128
+.rept 6
+    b .Lpanic
+    .balign 128
+.endr
+.Lpanic:
+    wfe
+    b .Lpanic
+
+.macro invalidate
+    dsb ishst
+    tlbi vmalle1
+    dsb ish
+    isb
+.endm
+
+.global virel_i64_2_resume
+.type virel_i64_2_resume,%function
+virel_i64_2_resume:
+    cmp x0,#0
+    b.le .Lbad
+    cbz x1,.Lbad
+    lsr x2,x1,#31
+    cbnz x2,.Lbad
+    mov x2,#0x48000000
+    mov x3,#10
+.Lfind:
+    add x4,x2,#8192
+    ldr x5,[x4,#296]
+    cmp x0,x5
+    b.eq .Lenter
+    add x2,x2,#16384
+    subs x3,x3,#1
+    b.ne .Lfind
+.Lbad:
+    mov x0,#-1
+    ret
+.Lenter:
+    ldr x5,[x4,#288]
+    cbnz x5,.Lbad
+    ldr x5,[x4,#304]
+    cbnz x5,.Lbad
+    msr daifset,#15
+    sub sp,sp,#128
+    stp x19,x20,[sp]
+    stp x21,x22,[sp,#16]
+    stp x23,x24,[sp,#32]
+    stp x25,x26,[sp,#48]
+    stp x27,x28,[sp,#64]
+    stp x29,x30,[sp,#80]
+    mrs x6,vbar_el1
+    stp x4,x6,[sp,#96]
+    adr x6,.Lvectors
+    msr vbar_el1,x6
+    mov x6,#0x45000000
+    orr x2,x2,#3
+    str x2,[x6,#16]
+    invalidate
+    mov x30,x4
+    ldr x5,[x30,#248]
+    msr sp_el0,x5
+    ldp x5,x6,[x30,#256]
+    msr elr_el1,x5
+    msr spsr_el1,x6
+    msr cntv_tval_el0,x1
+    mov x1,#1
+    msr cntv_ctl_el0,x1
+    isb
+.irp r,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30
+    ldr x\r,[x30,#(8*\r)]
+.endr
+    eret
+.macro save
+    str x30,[sp,#112]
+    ldr x30,[sp,#96]
+.irp r,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29
+    str x\r,[x30,#(8*\r)]
+.endr
+    ldr x2,[sp,#112]
+    mrs x3,sp_el0
+    stp x2,x3,[x30,#240]
+    mrs x2,elr_el1
+    mrs x3,spsr_el1
+    stp x2,x3,[x30,#256]
+.endm
+.Lirq:
+    save
+    mrs x2,icc_iar1_el1
+    msr cntv_ctl_el0,xzr
+    isb
+    cmp x2,#1023
+    b.eq .Ltick
+    dsb sy
+    msr icc_eoir1_el1,x2
+.Ltick:
+    mov x0,#1
+    mov x1,#0
+    b .Lreport
+.Lsync:
+    save
+    msr cntv_ctl_el0,xzr
+    isb
+    mrs x2,esr_el1
+    lsr x1,x2,#26
+    cmp x1,#21
+    b.ne .Lfault
+    and x2,x2,#65535
+    ldr x1,[x30]
+    cbz x2,.Lexit
+    cmp x2,#1
+    b.eq .Lbyte
+    cmp x2,#2
+    b.eq .Lyield
+    cmp x2,#3
+    b.eq .Lrequest
+    cmp x2,#4
+    b.ne .Lfault
+    str x2,[x30,#304]
+    mov x0,#6
+    b .Lreport
+.Lrequest:
+    mov x0,#5
+    b .Lreport
+.Lyield:
+    mov x0,#2
+    b .Lreport
+.Lbyte:
+    and x1,x1,#255
+    mov x0,#4
+    b .Lreport
+.Lexit:
+    mov x0,#0
+    b .Lterminal
+.Lfault:
+    mov x0,#3
+.Lterminal:
+    mov x2,#1
+    str x2,[x30,#288]
+.Lreport:
+    str x1,[x30,#280]
+    mov x2,#0x45000000
+    str xzr,[x2,#16]
+    invalidate
+    ldr x2,[sp,#104]
+    msr vbar_el1,x2
+    ldp x19,x20,[sp]
+    ldp x21,x22,[sp,#16]
+    ldp x23,x24,[sp,#32]
+    ldp x25,x26,[sp,#48]
+    ldp x27,x28,[sp,#64]
+    ldp x29,x30,[sp,#80]
+    add sp,sp,#128
+    msr elr_el1,x30
+    mov x2,#0x3c5
+    msr spsr_el1,x2
+    eret
+.size virel_i64_2_resume,.-virel_i64_2_resume
+
+// Copy the self-test image into the private code extent, never map kernel text to EL0.
+.global virel_u64_1_stageProbe
+.type virel_u64_1_stageProbe,%function
+virel_u64_1_stageProbe:
+    adr x1,.Lpayload
+    adr x2,.Lend
+1:  ldr w3,[x1],#4
+    str w3,[x0]
+    dc cvau,x0
+    add x0,x0,#4
+    cmp x1,x2
+    b.lo 1b
+    dsb sy
+    ic iallu
+    dsb sy
+    isb
+    mov x0,#1
+    ret
+.size virel_u64_1_stageProbe,.-virel_u64_1_stageProbe
+.Lpayload:
+.incbin "build/probe.bin"
+.Lend:

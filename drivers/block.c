@@ -135,7 +135,7 @@ U virel_u64_2_loadApp(U handle,U index) {
     MEM(U,96)=MEM(U,DATA+16);
     W length=MEM(W,DATA+4), expected=MEM(W,DATA+8);
     if(!length || length>BLOCK || length%4) return 0;
-    U dest=CODE+(slot-2)*BLOCK;
+    U dest=WORD(CONTEXT(slot)+312);
     W crc=~0u;
     for(U i=0;i<length;i++) {
         if(i%4096==0 && !transfer(0,first+1+i/4096)) return 0;
