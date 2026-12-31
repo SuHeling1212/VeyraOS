@@ -129,7 +129,7 @@ U virel_u64_2_diskIO(U op,U bank) {
 // Application partition starts at 512 KiB. Slots contain one header plus 512 blocks.
 U virel_u64_2_loadApp(U handle,U index) {
     U slot=taskSlot(handle);
-    if(!slot || index>=32) return 0;
+    if(!slot || index>=10) return 0;
     U first=128+513*index;
     if(!transfer(0,first) || MEM(W,DATA)!=0x31415056) return 0;
     MEM(U,96)=MEM(U,DATA+16);

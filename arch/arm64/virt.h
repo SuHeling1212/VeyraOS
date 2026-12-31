@@ -142,3 +142,8 @@ U virel_u64_1_probePage(U handle) {
     U s=taskSlot(handle);
     return s?WORD(CONTEXT(s)+312):0;
 }
+U virel_u64_0_clockMillis(void) {
+    U now,hz;
+    __asm__ volatile("isb; mrs %0,cntvct_el0; mrs %1,cntfrq_el0":"=r"(now),"=r"(hz));
+    return now/hz*1000+(now%hz)*1000/hz;
+}

@@ -4,6 +4,7 @@ class Epoch {
     func touch() { this.version++ }
 }
 class Resource {
+    public func persistentActor() { return true }
     private epoch=new Epoch()
     func observe(clock) { this.epoch=clock }
     func changed() { this.epoch.touch() }
@@ -69,7 +70,13 @@ class Policy {
         }
     }
     func holder() { return this.owner }
-    func accessList() { return this.grants }
+    func accessList() {
+        durable=array.empty(Grant)
+        for g in this.grants {
+            if g.actor.persistentActor() { durable=array.append(durable,g) }
+        }
+        return durable
+    }
     func transfer(by,actor) {
         if not this.set(by,actor,0) { return false }
         this.owner=actor

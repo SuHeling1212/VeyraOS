@@ -1,45 +1,111 @@
 import "objects.vir"
-// Single foreground app. EL0 bytes go through an explicitly granted endpoint.
-func launch(index,registry,devices,console,screen,owner,space) {
-    context=native.taskCreate()
-    if context==0 { return false }
-    if native.loadApp(context,index)!=1 {
-        assert(native.taskRelease(context)==1)
-        return false
-    }
-    principal=registry.create("app")
+import "graph.vir"
+import "drivers.vir"
+
+// One live incarnation per disk slot. Never treat a slot number as authority.
+class Job extends Resource {
+    public func persistentActor() { return false }
+    context=0
+    slot=0
+    installation=0
+    paused=false
+    waiting=false
+    wake=0
+    quantum=62500
     state=null(Resource)
-    rights=registry.policy(screen)
-    assert(rights.set(owner,principal,2))
-    running=true
-    success=false
-    budget=8192
-    while running and budget>0 {
-        budget--
-        event=native.resume(context,62500)
-        if event==4 {
-            running=devices.write(console,principal,native.eventValue(context))
-        } else if event==6 {
-            op=native.eventValue(context)
-            reply=0
-            if space.exists() and native.installation()!=0 and (op==1 or op==2) {
-                if not state.exists() {
-                    key="App"+string(index)+"_"+string(native.installation())
-                    if not space.has(key) {
-                        state=space.publish(key,new Resource(key))
-                    } else { state=space.entry(key) }
-                    assert(registry.policy(state).set(owner,principal,2))
-                }
-                reply=dispatchObject(registry,principal,registry.id(state),op)
+    inbox=[]
+    destination=null(Job)
+    init(index,handle) {
+        super("app")
+        this.slot=index
+        this.context=handle
+        this.installation=native.installation()
+    }
+    func enqueue(value) {
+        if #this.inbox>=32 { return false }
+        this.inbox=array.append(this.inbox,value)
+        return true
+    }
+    func runnable() {
+        if this.paused { return false }
+        if this.waiting {
+            if #this.inbox==0 { return false }
+            assert(native.reply(this.context,this.inbox[0])==1)
+            this.inbox=array.remove(this.inbox,0)
+            this.waiting=false
+        }
+        return this.wake==0 or native.clockMillis()>=this.wake
+    }
+    func invoke(op,registry,space) {
+        if op==3 { this.waiting=true; return }
+        reply=0
+        if op>=256 and op<=511 {
+            if this.destination.exists() and this.destination.enqueue(op-256) { reply=1 }
+        } else if op>=1000 and op<=61000 {
+            this.wake=native.clockMillis()+op-1000
+            reply=1
+        } else if space.exists() and this.installation!=0 and (op==1 or op==2) {
+            if not this.state.exists() {
+                key="App"+string(this.slot)+"_"+string(this.installation)
+                if not space.has(key) { this.state=space.publish(key,new Resource(key)) }
+                else { this.state=space.entry(key) }
+                assert(registry.policy(this.state).set(registry.root(),this,2))
             }
-            running=native.reply(context,reply)==1
-        } else if event!=1 and event!=2 {
-            success=event==0
-            running=false
+            reply=dispatchObject(registry,this,registry.id(this.state),op)
+        }
+        assert(native.reply(this.context,reply)==1)
+    }
+}
+class Jobs {
+    private active=array.empty(Job)
+    private cursor=0
+    func find(slot) {
+        for j in this.active { if j.slot==slot { return j } }
+        return null(Job)
+    }
+    func start(slot,registry,screen) {
+        if this.find(slot).exists() { return false }
+        ctx=native.taskCreate()
+        if ctx==0 { return false }
+        if native.loadApp(ctx,slot)!=1 {
+            assert(native.taskRelease(ctx)==1)
+            return false
+        }
+        j=new Job(slot,ctx)
+        assert(registry.policy(screen).set(registry.root(),j,2))
+        this.active=array.append(this.active,j)
+        return true
+    }
+    func finish(j,registry,screen,space) {
+        pos=array.indexOf(this.active,j)
+        this.active=array.remove(this.active,pos)
+        if pos<this.cursor { this.cursor-- }
+        registry.policy(screen).detach(j,registry.root())
+        if j.state.exists() { registry.policy(j.state).detach(j,registry.root()) }
+        assert(native.taskRelease(j.context)==1)
+        j.destroy()
+        if space.exists() {
+            try { space.sync() } catch err { io.println("checkpoint failed") }
         }
     }
-    assert(registry.retire(owner,principal))
-    assert(native.taskRelease(context)==1)
-    if space.exists() { space.sync() }
-    return success
+    func tick(registry,devices,console,screen,space) {
+        for (attempt=0;attempt<#this.active;attempt++) {
+            if this.cursor>=#this.active { this.cursor=0 }
+            j=this.active[this.cursor]
+            this.cursor++
+            if j.runnable() {
+                event=native.resume(j.context,j.quantum)
+                if event==1 or event==2 { return }
+                if event==4 and devices.write(console,j,native.eventValue(j.context)) { return }
+                if event==6 {
+                    try { j.invoke(native.eventValue(j.context),registry,space); return }
+                    catch err { io.println("app service error") }
+                }
+                this.finish(j,registry,screen,space)
+                if event==0 { io.println("app exited") }
+                else { io.println("app rejected") }
+                return
+            }
+        }
+    }
 }

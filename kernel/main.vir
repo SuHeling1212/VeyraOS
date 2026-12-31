@@ -172,16 +172,48 @@ Persistent=null(Graph)
 if native.graphAvailable()==1 {
     Persistent=new Graph(registry,tree)
 }
+jobs=new Jobs()
+command=0
+recipient=null(Job)
+extra=0
 while true {
     byte=devices.read(console,root)
     if byte>=0 {
-        if pending {
+        if extra!=0 {
+            if not recipient.exists() { io.println("no job") }
+            else if extra==99 {
+                targetJob=jobs.find(byte-48)
+                if targetJob.exists() { recipient.destination=targetJob; io.println("connected") }
+                else { io.println("no job") }
+            } else if recipient.enqueue(byte) { io.println("queued") }
+            else { io.println("queue full") }
+            extra=0
+            recipient=null(Job)
+        } else if pending {
             pending=false
-            if byte>=48 and byte<=57 and launch(byte-48,registry,devices,console,screen,root,Persistent) {
-                io.println("app exited")
+            if byte>=48 and byte<=57 {
+                slot=byte-48
+                job=jobs.find(slot)
+                if command==0 {
+                    if not jobs.start(slot,registry,screen) { io.println("app rejected") }
+                } else if not job.exists() { io.println("no job") }
+                else if command==105 or command==99 { recipient=job; extra=command }
+                else if command==100 { job.destination=null(Job); io.println("disconnected") }
+                else if command==112 { job.paused=true; io.println("paused") }
+                else if command==114 { job.paused=false; io.println("resumed") }
+                else if command==107 { jobs.finish(job,registry,screen,Persistent); io.println("killed") }
+                else if command==104 { job.quantum=125000; io.println("high") }
+                else if command==108 { job.quantum=62500; io.println("normal") }
+                else if job.paused { io.println("paused") }
+                else if job.waiting { io.println("waiting") }
+                else if job.wake>native.clockMillis() { io.println("sleeping") }
+                else { io.println("running") }
+            } else if command==0 and (byte==99 or byte==100 or byte==105 or byte==112 or byte==114 or byte==107 or byte==104 or byte==108 or byte==115) {
+                command=byte
+                pending=true
             } else { io.println("app rejected") }
-            if Persistent.exists() { Persistent.sync() }
-        } else if byte==29 { pending=true }
+        } else if byte==29 { pending=true; command=0 }
         else { assert(devices.write(console,root,byte)) }
     }
+    jobs.tick(registry,devices,console,screen,Persistent)
 }
