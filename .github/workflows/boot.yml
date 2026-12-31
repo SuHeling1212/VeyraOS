@@ -23,4 +23,6 @@ jobs:
       - run: VIRELC=compiler/virelc OPT=${{ matrix.opt }} VEYRA_TEST_ARENA=1 ./build.sh && python3 tests/boot.py
       - run: VIRELC=compiler/virelc OPT=${{ matrix.opt }} bash -c "./build.sh && python3 tests/panic.py && python3 tests/recovery.py && python3 tests/load.py && python3 tests/graph.py && python3 tests/multi.py && python3 tests/rescue.py && python3 tests/context.py && python3 tests/powercut.py && python3 tests/power.py"
       - run: VIRELC=compiler/virelc VEYRA_CPUS=4 bash -c "python3 tests/multi.py && python3 tests/context.py && python3 tests/power.py"
+      - if: matrix.opt == 2
+        run: VIRELC=compiler/virelc VEYRA_CPUS=4 VEYRA_ROUNDS=100 python3 tests/soak.py
       - run: VIRELC=compiler/virelc OPT=${{ matrix.opt }} VEYRA_TEST_SMP=1 ./build.sh && VEYRA_CPUS=4 python3 tests/boot.py
