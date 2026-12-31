@@ -1,6 +1,9 @@
 import "objects.vir"
 
 // Restore only explicitly registered types. Constructors must be side-effect free.
+class AppRecord extends Resource {
+    init(name) { super(name) }
+}
 class Document extends Resource {
     title=""
     revision=0
@@ -8,11 +11,12 @@ class Document extends Resource {
     init(name) { super(name) }
 }
 func graphType(kind) {
-    return kind=="Resource" or kind=="Document"
+    return kind=="AppRecord" or kind=="Resource" or kind=="Document"
 }
 func instantiate(kind,name) {
     obj=null(Resource)
     if kind=="Resource" { obj=new Resource(name) }
+    else if kind=="AppRecord" { obj=new AppRecord(name) }
     else if kind=="Document" { obj=new Document(name) }
     else { throw "unknown graph class" }
     return obj

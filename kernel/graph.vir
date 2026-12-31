@@ -15,6 +15,7 @@ class Graph {
     // Only leaf paths are durable. Rebuild shared directory prefixes at mount.
     private prefixes={}
     private folders=array.empty(Resource)
+    private vacancies=[]
     private func validatePath(path) {
         if #path==0 or this.has(path) or map.contains(this.prefixes,path) { throw "path occupied" }
         prefix=""
@@ -35,8 +36,16 @@ class Graph {
             if not map.contains(this.prefixes,prefix) {
                 folder=this.registry.create(parts[i])
                 this.tree.mountEntry(parent,parts[i],folder)
-                this.prefixes[prefix]=#this.folders
-                this.folders=array.append(this.folders,folder)
+                if #this.vacancies>0 {
+                    tail=#this.vacancies-1
+                    vacant=this.vacancies[tail]
+                    this.vacancies=array.remove(this.vacancies,tail)
+                    this.folders[vacant]=folder
+                    this.prefixes[prefix]=vacant
+                } else {
+                    this.prefixes[prefix]=#this.folders
+                    this.folders=array.append(this.folders,folder)
+                }
             }
             parent=this.folders[this.prefixes[prefix]]
         }
@@ -61,7 +70,9 @@ class Graph {
                 if other!=path and string.indexOf(other,names[depth]+".")==0 { return true }
             }
             assert(this.tree.unlink(admin,chain[depth-1],parts[depth-1]))
-            this.folders[this.prefixes[names[depth]]]=null(Resource)
+            vacant=this.prefixes[names[depth]]
+            this.vacancies=array.append(this.vacancies,vacant)
+            this.folders[vacant]=null(Resource)
             this.prefixes=map.remove(this.prefixes,names[depth])
             assert(this.registry.retire(admin,chain[depth]))
             depth--
@@ -135,7 +146,7 @@ class Graph {
         index=array.indexOf(this.objects,obj)
         if index>=0 { return index+1 }
         if not graphType(obj.type()) { throw "unsupported graph type" }
-        if obj.type()!="Resource" { this.scanFields=true }
+        if obj.type()!="Resource" and obj.type()!="AppRecord" { this.scanFields=true }
         obj.observe(this.epoch)
         this.registry.adopt(obj)
         if obj.identity()==0 {
@@ -155,7 +166,7 @@ class Graph {
         for (i=0;i<count;i++) {
             kind=input.get()
             obj=instantiate(kind,input.get())
-            if kind!="Resource" { this.scanFields=true }
+            if kind!="Resource" and kind!="AppRecord" { this.scanFields=true }
             this.registry.adopt(obj)
             restoreFields(input,obj)
             obj.observe(this.epoch)
@@ -207,6 +218,20 @@ class Graph {
         if not this.has(name) or not this.unmountPath(name) { return false }
         this.roots=map.remove(this.roots,name)
         this.epoch.touch()
+        return true
+    }
+    func removeRecord(path,target) {
+        if target.type()!="AppRecord" or this.entry(path)!=target { return false }
+        oldSlot=this.roots[path]
+        if not this.unlink(path) { return false }
+        try { this.checkpoint() } catch failure {
+            this.roots[path]=oldSlot
+            this.mountPath(path,target)
+            return false
+        }
+        if not array.contains(this.objects,target) {
+            assert(this.registry.retire(this.registry.root(),target))
+        }
         return true
     }
     func checkpoint() {

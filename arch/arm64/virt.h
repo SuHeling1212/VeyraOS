@@ -258,3 +258,22 @@ U virel_u64_0_schedulerWidth(void) {
     while(i<4 && coreState(i)==1) i++;
     return i;
 }
+// Resolve live mappings between batches. Never accept an EL0 address.
+static U messagePage(U handle,U n) {
+    U slot=taskSlot(handle);
+    if(!slot||n<1||n>256) return 0;
+    U addr=GRANT(slot,n)&0x0000fffffffff000UL;
+    return addr>=page(0)&&addr<page(6144)?addr:0;
+}
+U virel_u64_2_messageRead(U handle,U index) {
+    U addr=messagePage(handle,1);
+    if(!addr||index>=512) return 512;
+    U value=WORD(addr+index*8);
+    return value<=511?value:512;
+}
+U virel_u64_3_messageWrite(U handle,U index,U value) {
+    U addr=messagePage(handle,1);
+    if(!addr||index>=512||value>(index?255:511)) return 0;
+    WORD(addr+index*8)=value;
+    return 1;
+}

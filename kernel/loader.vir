@@ -1,3 +1,4 @@
+import "records.vir"
 import "objects.vir"
 import "graph.vir"
 import "drivers.vir"
@@ -18,6 +19,8 @@ class Job extends Resource {
     destination=null(Job)
     peer=null(Job)
     private pages=[]
+    func messageReady() { return this.pages[1]!=0 }
+    recordsUsed=false
     func revokePages() {
         if this.peer.exists() {
             for (n=1;n<=256;n++) {
@@ -70,13 +73,13 @@ class Job extends Resource {
     }
     func invoke(op,registry,space) {
         reply=0
-        if op==10 and this.state.exists() and space.exists() {
+        if op==10 and (this.state.exists() or this.recordsUsed) and space.exists() {
             try {
                 submitted=space.submit()
                 if submitted.exists() { this.ticket=submitted; reply=1 }
             } catch failure { reply=0 }
         } else if op==11 and this.ticket.exists() { reply=this.ticket.status }
-        else if op==4 and this.state.exists() and space.exists() {
+        else if op==4 and (this.state.exists() or this.recordsUsed) and space.exists() {
             try { space.sync(); reply=1 } catch err { reply=0 }
         } else if op>=62000 and op<=64256 { reply=this.memoryOp(op) }
         else if op>=256 and op<=511 {
@@ -98,6 +101,7 @@ class Job extends Resource {
 // A completed child retains a small join record, never its CPU slot or stack.
 class Thread {
     job=null(Job)
+    selection=new Selection()
     context=0
     parent=0
     waiting=false
@@ -280,6 +284,17 @@ class Jobs {
         } else if op==7 { t.answer(registry.id(t.job)) }
         else if op==8 { t.answer(native.clockMillis()) }
         else if op==9 { t.answer(devices.wallTime(t.job)) }
+        else if op>=12 and op<=18 {
+            result=0
+            if space.exists() and t.job.installation!=0 and t.job.messageReady() {
+                prefix="I"+string(t.job.slot)+"_"+string(t.job.installation)
+                try {
+                    result=t.selection.invoke(op,t.job,t.job.context,prefix,registry,space)
+                    if result!=0 { t.job.recordsUsed=true }
+                } catch err { result=0 }
+            }
+            t.answer(result)
+        }
         else if op>=100 and op<110 { this.launchChild(t,op-100,registry,screen) }
         else if op>=110 and op<120 { this.waitChild(t,op-110) }
         else if op>=65536 { this.join(t,op-65536) }

@@ -1,0 +1,51 @@
+func sendText(text) {
+    data=string.encode(text)
+    Shared.store(512,#data)
+    for (i=0;i<#data;i++) { Shared.store(513+i,data[i]) }
+}
+func receiveText() {
+    length=Shared.load(512)
+    data=array.fill(length,0)
+    for (i=0;i<length;i++) { data[i]=Shared.load(513+i) }
+    return string.decode(data)
+}
+assert(CPU.invoke(13)==0)
+assert(CPU.invoke(62001)==1)
+sendText("a.b")
+assert(CPU.invoke(12)==0)
+sendText("笔记")
+id=CPU.invoke(13)
+if id==0 {
+    id=CPU.invoke(12)
+    assert(id>0)
+    assert(CPU.invoke(12)==0)
+    assert(CPU.invoke(15)==0)
+    assert(CPU.invoke(13)==id)
+    assert(CPU.invoke(17)==1)
+    sendText("你好𝄞")
+    assert(CPU.invoke(15)==1)
+    assert(CPU.invoke(18)==2)
+    assert(CPU.invoke(4)==1)
+    io.println("created")
+} else {
+    assert(CPU.invoke(17)==2)
+    io.println("restored")
+}
+io.println(id)
+Shared.store(512,512)
+assert(CPU.invoke(15)==0)
+Shared.store(512,3)
+Shared.store(513,237)
+Shared.store(514,160)
+Shared.store(515,128)
+assert(CPU.invoke(15)==0)
+assert(CPU.invoke(14)==1)
+assert(receiveText()=="你好𝄞")
+io.println(receiveText())
+if CPU.invoke(3)==68 {
+    assert(CPU.invoke(16)==1)
+    assert(CPU.invoke(14)==0)
+    assert(CPU.invoke(4)==1)
+    sendText("笔记")
+    assert(CPU.invoke(13)==0)
+}
