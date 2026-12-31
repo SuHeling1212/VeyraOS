@@ -106,7 +106,13 @@ with tempfile.TemporaryDirectory() as tmp:
             command('i1x',b'queued',b'app exited')
             command('i0x',b'queued',b'6')
             command('w0',b'updated')
-            command('i0x',b'queued',b'app exited')
+            command('i0x',b'queued',b'8')
+            while True:
+                command('s0')
+                state=vm.stdout.readline().strip()
+                if state==b'waiting': break
+                assert state==b'running',state
+            command('n0',b'updated',b'app exited')
             print('ARP, UDP checksum, lengths, port ownership, revoke and reuse OK')
         finally:
             vm.terminate()

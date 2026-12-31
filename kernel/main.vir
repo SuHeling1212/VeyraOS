@@ -244,7 +244,7 @@ while true {
                         permission=0
                         if command==110 { permission=1 }
                         if command==119 { permission=2 }
-                        if permission!=2 { native.udpClose(job.context) }
+                        if permission!=2 { job.closeEndpoint() }
                         assert(registry.policy(netNode).set(root,job,permission))
                         io.println("updated")
                     } else { io.println("no network") }

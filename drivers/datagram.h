@@ -95,6 +95,10 @@ U virel_u64_2_datagram(U task,U op) {
         return 1;
     }
     if(OWNER(e)!=task) return 0;
+    if(op==25) {
+        U timeout=BYTEWORD(0);
+        return timeout<=60000 ? timeout+1 : 0;
+    }
     if(op==22) {
         if(!COUNT(e)) return 0;
         U f=PACKET(e,HEAD(e)),len=be16(f+38)-8;
