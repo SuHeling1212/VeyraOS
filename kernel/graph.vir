@@ -201,6 +201,18 @@ class Graph {
             this.mountPath(name,this.ref(slot))
         }
     }
+    func recordAt(prefix,index) {
+        for path in this.roots {
+            if string.indexOf(path,prefix)==0 {
+                item=this.entry(path)
+                if item.exists() and item.type()=="AppRecord" {
+                    if index==0 { return item.name() }
+                    index--
+                }
+            }
+        }
+        return ""
+    }
     func has(name) { return map.contains(this.roots,name) }
     func publish(name,obj) {
         this.validatePath(name)

@@ -42,6 +42,25 @@ assert(CPU.invoke(15)==0)
 assert(CPU.invoke(14)==1)
 assert(receiveText()=="你好𝄞")
 io.println(receiveText())
+assert(CPU.invoke(74)==0)
+assert(CPU.invoke(75)==0)
+for (p=2;p<=8;p++) { assert(CPU.invoke(62000+p)==1) }
+longText=""
+for (j=0;j<510;j++) { longText=longText+"x" }
+longText=longText+"你"
+for (j=0;j<1194;j++) { longText=longText+"好" }
+sendText(longText)
+assert(Shared.load(512)==4095)
+assert(CPU.invoke(75)==1)
+assert(CPU.invoke(14)==0)
+Shared.store(512,4096)
+assert(CPU.invoke(75)==0)
+Shared.store(512,511)
+assert(CPU.invoke(75)==0)
+assert(CPU.invoke(74)==1)
+assert(receiveText()==longText)
+sendText("你好𝄞")
+assert(CPU.invoke(15)==1)
 if CPU.invoke(3)==68 {
     assert(CPU.invoke(16)==1)
     assert(CPU.invoke(14)==0)

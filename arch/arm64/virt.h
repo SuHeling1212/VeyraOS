@@ -222,15 +222,17 @@ static U messagePage(U handle,U n) {
     return addr>=page(0)&&addr<page(6144)?addr:0;
 }
 U virel_u64_2_messageRead(U handle,U index) {
-    U addr=messagePage(handle,1);
-    if(!addr||index>=512) return 512;
-    U value=WORD(addr+index*8);
-    return value<=511?value:512;
+    if(index>=4096) return 4096;
+    U addr=messagePage(handle,1+index/512);
+    if(!addr) return 4096;
+    U value=WORD(addr+(index%512)*8);
+    return value<=(index?255:4095)?value:4096;
 }
 U virel_u64_3_messageWrite(U handle,U index,U value) {
-    U addr=messagePage(handle,1);
-    if(!addr||index>=512||value>(index?255:511)) return 0;
-    WORD(addr+index*8)=value;
+    if(index>=4096||value>(index?255:4095)) return 0;
+    U addr=messagePage(handle,1+index/512);
+    if(!addr) return 0;
+    WORD(addr+(index%512)*8)=value;
     return 1;
 }
 

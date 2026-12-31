@@ -3,9 +3,9 @@ import "objects.vir"
 import "graph.vir"
 
 // Only decode complete canonical UTF-8 sequences from the shared page.
-func messageText(context) {
+func messageText(context,limit) {
     length=native.messageRead(context,0)
-    if length>511 { throw "invalid message length" }
+    if length>limit { throw "invalid message length" }
     data=array.fill(length,0)
     remaining=0
     low=128
@@ -32,9 +32,9 @@ func messageText(context) {
     if remaining!=0 { throw "truncated text" }
     return string.decode(data)
 }
-func returnText(context,text) {
+func returnText(context,text,limit) {
     data=string.encode(text)
-    if #data>511 { return 0 }
+    if #data>limit { return 0 }
     for (i=0;i<#data;i++) {
         if native.messageWrite(context,i+1,data[i])!=1 { return 0 }
     }
@@ -46,10 +46,17 @@ class Selection {
     private key=""
     private target=null(Resource)
     func invoke(op,actor,context,prefix,registry,space) {
+        if op==27 {
+            pos=native.messageRead(context,0)
+            if pos>511 { return 0 }
+            label=space.recordAt("Applications."+prefix+".",pos)
+            if #label==0 { return 0 }
+            return returnText(context,label,511)
+        }
         if op==12 or op==13 {
             this.target=null(Resource)
             this.key=""
-            name=messageText(context)
+            name=messageText(context,511)
             if #name==0 or #name>64 or string.contains(name,".") { return 0 }
             path="Applications."+prefix+"."+name
             if op==12 {
@@ -69,10 +76,12 @@ class Selection {
         if not this.target.exists() or space.entry(this.key)!=this.target { return 0 }
         rights=registry.policy(this.target)
         if not rights.allows(actor,1) { return 0 }
-        if op==14 { return returnText(context,this.target.text()) }
+        if op==74 { return returnText(context,this.target.text(),4095) }
+        if op==14 { return returnText(context,this.target.text(),511) }
         if op==17 { return this.target.count()+1 }
         if not rights.allows(actor,2) { return 0 }
-        if op==15 { this.target.edit(messageText(context)); return 1 }
+        if op==75 { this.target.edit(messageText(context,4095)); return 1 }
+        if op==15 { this.target.edit(messageText(context,511)); return 1 }
         if op==18 { return this.target.bump()+1 }
         if op==16 {
             if not space.removeRecord(this.key,this.target) { return 0 }

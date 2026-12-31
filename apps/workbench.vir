@@ -1,0 +1,277 @@
+func sendText(text) {
+    data=string.encode(text)
+    Shared.store(512,#data)
+    for (i=0;i<#data;i++) { Shared.store(513+i,data[i]) }
+}
+func receiveText() {
+    length=Shared.load(512)
+    data=array.fill(length,0)
+    for (i=0;i<length;i++) { data[i]=Shared.load(513+i) }
+    return string.decode(data)
+}
+// A small VT100 client. Never emit control characters from stored objects.
+func out(text) {
+    if #string.encode(text)>511 {
+        mid=math.floor(#text/2)
+        out(string.slice(text,0,mid))
+        out(string.slice(text,mid,#text))
+    } else {
+        sendText(text)
+        assert(CPU.invoke(26)==1)
+    }
+}
+func esc(code) { return string.fromCodePoint(27)+"["+code }
+func atRow(row,col) { return esc(string(row)+";"+string(col)+"H") }
+func glyph(c) {
+    if c<32 or (c>=127 and c<=159) { return "?" }
+    return string.fromCodePoint(c)
+}
+func width(c) {
+    if c>=4352 { return 2 }
+    return 1
+}
+func clip(text,limit) {
+    result=""
+    used=0
+    for (i=0;i<#text;i++) {
+        c=string.codePointAt(text,i)
+        used=used+width(c)
+        if used>limit { break }
+        result=result+glyph(c)
+    }
+    return result
+}
+func key() {
+    b=CPU.invoke(28)
+    if b==27 {
+        if CPU.invoke(28)!=91 { return 0 }
+        return 1114048+CPU.invoke(28)
+    }
+    if b<128 { return b }
+    if b<194 or b>244 { return 0 }
+    n=1
+    v=b-192
+    if b>=224 { n=2; v=b-224 }
+    if b>=240 { n=3; v=b-240 }
+    for (i=0;i<n;i++) {
+        t=CPU.invoke(28)
+        if t<128 or t>191 { return 0 }
+        v=v*64+t-128
+    }
+    if (n==2 and v<2048) or (n==3 and v<65536) or v>1114111 or (v>=55296 and v<=57343) { return 0 }
+    return v
+}
+class Desk {
+    names=[""]
+    title=""
+    text=""
+    pos=0
+    dirty=false
+    command=""
+    terminal=true
+    note="new NAME | open NAME | save | bump | info | quit"
+    running=true
+    identity=0
+    tree=false
+    selected=1
+    saved=""
+    undoText=[""]
+    undoPos=[0]
+    func remember() {
+        if #this.undoPos>=33 {
+            this.undoText=array.remove(this.undoText,1)
+            this.undoPos=array.remove(this.undoPos,1)
+        }
+        this.undoText=array.append(this.undoText,this.text)
+        this.undoPos=array.append(this.undoPos,this.pos)
+    }
+    func vertical(up) {
+        start=this.pos
+        while start>0 and string.codePointAt(this.text,start-1)!=10 { start-- }
+        col=this.pos-start
+        if up {
+            if start==0 { return }
+            start--
+            while start>0 and string.codePointAt(this.text,start-1)!=10 { start-- }
+        } else {
+            while start<#this.text and string.codePointAt(this.text,start)!=10 { start++ }
+            if start==#this.text { return }
+            start++
+        }
+        while col>0 and start<#this.text and string.codePointAt(this.text,start)!=10 { start++; col-- }
+        this.pos=start
+    }
+    func list() {
+        this.names=[""]
+        for (i=0;i<512;i++) {
+            Shared.store(512,i)
+            if CPU.invoke(27)==0 { break }
+            this.names=array.append(this.names,receiveText())
+        }
+    }
+    func open(name,op) {
+        if this.dirty { this.note="Save changes first"; return }
+        if #name==0 or #name>64 { this.note="Invalid name"; return }
+        sendText(name)
+        id=CPU.invoke(op)
+        if id==0 {
+            if #this.title>0 { sendText(this.title); CPU.invoke(13) }
+            this.note="Cannot open or create"
+            return
+        }
+        assert(CPU.invoke(74)==1)
+        this.text=receiveText()
+        this.saved=this.text
+        this.undoText=[""]
+        this.undoPos=[0]
+        this.tree=false
+        this.title=name
+        this.identity=id
+        this.pos=#this.text
+        this.terminal=false
+        this.list()
+        for (j=1;j<#this.names;j++) {
+            if this.names[j]==name { this.selected=j }
+        }
+        this.note="Opened "+name
+    }
+    func save() {
+        if #this.title==0 { this.note="Open a record first"; return }
+        sendText(this.text)
+        if CPU.invoke(75)==1 and CPU.invoke(4)==1 {
+            this.saved=this.text
+            this.dirty=false
+            this.note="Saved "+this.title
+        } else { this.note="Save failed"; this.dirty=true }
+    }
+    func run() {
+        line=this.command
+        this.command=""
+        if string.indexOf(line,"new ")==0 { this.open(string.slice(line,4,#line),12) }
+        else if string.indexOf(line,"open ")==0 { this.open(string.slice(line,5,#line),13) }
+        else if line=="save" { this.save() }
+        else if line=="quit" or line=="quit!" {
+            if this.dirty and line=="quit" { this.note="Unsaved: save or quit!" }
+            else { this.running=false }
+        } else if line=="info" or line=="bump" {
+            if #this.title==0 { this.note="Open a record first"; return }
+            if line=="bump" {
+                if CPU.invoke(18)==0 or CPU.invoke(4)==0 { this.note="Counter sync failed"; return }
+            }
+            this.note="ID "+string(this.identity)+"   count "+string(CPU.invoke(17)-1)
+        } else { this.note="new NAME | open NAME | save | bump | info | quit" }
+    }
+    func edit(k) {
+        if k==20 { this.tree=not this.tree; return }
+        if this.tree {
+            if k==1114113 and this.selected>1 { this.selected-- }
+            if k==1114114 and this.selected+1<#this.names { this.selected++ }
+            if k==13 and this.selected<#this.names { this.open(this.names[this.selected],13) }
+            return
+        }
+        if k==9 { this.terminal=not this.terminal; return }
+        if k==19 { this.save(); return }
+        if this.terminal {
+            if k==13 or k==10 { this.run() }
+            else if k==127 or k==8 {
+                if #this.command>0 { this.command=string.slice(this.command,0,#this.command-1) }
+            } else if k>=32 and k<1114112 and #this.command<70 { this.command=this.command+string.fromCodePoint(k) }
+            return
+        }
+        if #this.title==0 { this.terminal=true; return }
+        if k==26 {
+            j=#this.undoPos-1
+            if j>0 {
+                this.text=this.undoText[j]
+                this.pos=this.undoPos[j]
+                this.undoText=array.remove(this.undoText,j)
+                this.undoPos=array.remove(this.undoPos,j)
+                this.dirty=this.text!=this.saved
+            }
+            return
+        }
+        if k==1114113 or k==1114114 { this.vertical(k==1114113); return }
+        if k==1114115 { if this.pos<#this.text { this.pos++ }; return }
+        if k==1114116 { if this.pos>0 { this.pos-- }; return }
+        before=string.slice(this.text,0,this.pos)
+        after=string.slice(this.text,this.pos,#this.text)
+        if k==127 or k==8 {
+            if this.pos==0 { return }
+            before=string.slice(before,0,this.pos-1)
+        } else {
+            if k==13 { k=10 }
+            if (k<32 and k!=10) or k>=1114112 { return }
+            before=before+string.fromCodePoint(k)
+        }
+        next=before+after
+        if #string.encode(next)>4095 { this.note="Record full (4095 bytes)"; return }
+        this.remember()
+        this.pos=#before
+        this.text=next
+        this.dirty=this.text!=this.saved
+    }
+    func draw() {
+        lines=[""]
+        line=""
+        col=0
+        row=0
+        x=0
+        for (i=0;i<=#this.text;i++) {
+            c=10
+            if i<#this.text { c=string.codePointAt(this.text,i) }
+            if col>=54 or (c!=10 and col+width(c)>54) {
+                lines=array.append(lines,line)
+                line=""
+                col=0
+            }
+            if i==this.pos { row=#lines; x=col }
+            if c==10 {
+                lines=array.append(lines,line)
+                line=""
+                col=0
+            } else {
+                line=line+glyph(c)
+                col=col+width(c)
+            }
+        }
+        top=1
+        if row>15 { top=row-14 }
+        mark=""
+        if this.dirty { mark=" *" }
+        panel=esc("?25l")+atRow(1,1)+esc("2K")+esc("1;36m")+" VEYRA   /   "+clip(this.title,32)+mark+atRow(1,58)+"OBJECTS"+esc("0m")
+        scroll=0
+        if this.selected>14 { scroll=this.selected-14 }
+        for (j=0;j<15;j++) {
+            panel=panel+atRow(j+2,1)+esc("2K")
+            if top+j<#lines { panel=panel+" "+lines[top+j] }
+            panel=panel+atRow(j+2,57)+esc("90m")+"| "+esc("0m")
+            if j==0 { panel=panel+"Applications" }
+            else if j+scroll<#this.names {
+                if this.tree and j+scroll==this.selected { panel=panel+esc("7m")+" >" }
+                else if this.names[j+scroll]==this.title { panel=panel+esc("36m")+" >" }
+                else { panel=panel+"  " }
+                panel=panel+clip(this.names[j+scroll],18)+esc("0m")
+            }
+        }
+        panel=panel+atRow(17,1)+esc("2K")+esc("1;36m")+" TERMINAL"+esc("0m")+atRow(18,1)+esc("2K")+" "+clip(this.note,76)
+        prompt=this.command
+        while #string.encode(prompt)>72 { prompt=string.slice(prompt,1,#prompt) }
+        panel=panel+atRow(19,1)+esc("2K")+" > "+prompt+atRow(21,1)+esc("2K")+esc("7m")+" Tab  Terminal   ^T Tree   ^S Save   ^Z Undo   Arrows Move   ^] Detach "+esc("0m")
+        if this.tree { panel=panel+atRow(this.selected-scroll+2,59) }
+        else if this.terminal {
+            cursor=4
+            for (j=0;j<#prompt;j++) { cursor=cursor+width(string.codePointAt(prompt,j)) }
+            panel=panel+atRow(19,cursor)
+        } else { panel=panel+atRow(row-top+2,x+2) }
+        out(panel+esc("?25h"))
+    }
+}
+for (page=1;page<=8;page++) { assert(CPU.invoke(62000+page)==1) }
+desk=new Desk()
+desk.list()
+out(esc("2J"))
+while desk.running {
+    desk.draw()
+    desk.edit(key())
+}
+out(esc("0m")+esc("2J")+atRow(1,1))

@@ -14,11 +14,24 @@ class Job extends Resource {
     state=null(Resource)
     ticket=null(WriteTicket)
     inbox=[]
+    // Foreground input is separate from IPC. No other job can inject keys.
+    keys=[]
+    func key(value) {
+        if #this.keys>=512 { return false }
+        this.keys=array.append(this.keys,value)
+        return true
+    }
     parentJob=null(Job)
     childResult=[]
     destination=null(Job)
     peer=null(Job)
     private pages=[]
+    func recordReady(op) {
+        if op==74 or op==75 {
+            for (i=1;i<=8;i++) { if this.pages[i]==0 { return false } }
+        }
+        return this.pages[1]!=0
+    }
     func messageReady() { return this.pages[1]!=0 }
     func stagingReady() { return this.pages[1]!=0 and this.pages[2]!=0 }
     func frameReady() { return this.pages[1]!=0 and this.pages[2]!=0 and this.pages[3]!=0 }
@@ -114,6 +127,7 @@ class Thread {
     context=0
     parent=0
     waiting=false
+    readingKey=false
     receiveEpoch=0
     receiveUntil=0
     joining=0
@@ -136,6 +150,12 @@ class Thread {
             }
             this.receiveEpoch=0
             this.answer(received)
+        }
+        if this.readingKey {
+            if #this.job.keys==0 { return false }
+            this.answer(this.job.keys[0])
+            this.job.keys=array.remove(this.job.keys,0)
+            this.readingKey=false
         }
         if this.waiting {
             if #this.job.inbox==0 { return false }
@@ -220,7 +240,7 @@ class Jobs {
         if j.paused { return "paused" }
         sleeping=false
         for t in this.threads {
-            if t.job==j and t.result==0 and not t.waiting and t.receiveEpoch==0 and t.joining==0 and t.waitSlot<0 {
+            if t.job==j and t.result==0 and not t.waiting and not t.readingKey and t.receiveEpoch==0 and t.joining==0 and t.waitSlot<0 {
                 if t.wake<=native.clockMillis() { return "running" }
                 sleeping=true
             }
@@ -305,9 +325,21 @@ class Jobs {
         } else if op==7 { t.answer(registry.id(t.job)) }
         else if op==8 { t.answer(native.clockMillis()) }
         else if op==9 { t.answer(devices.wallTime(t.job)) }
-        else if op>=12 and op<=18 {
+        else if op==28 { t.readingKey=true }
+        else if op==26 {
+            written=0
+            if t.job.messageReady() and registry.policy(screen).allows(t.job,2) {
+                try {
+                    text=messageText(t.job.context,511)
+                    io.print(text)
+                    written=1
+                } catch err { written=0 }
+            }
+            t.answer(written)
+        }
+        else if (op>=12 and op<=18) or op==27 or op==74 or op==75 {
             result=0
-            if space.exists() and t.job.installation!=0 and t.job.messageReady() {
+            if space.exists() and t.job.installation!=0 and t.job.recordReady(op) {
                 prefix="I"+string(t.job.slot)+"_"+string(t.job.installation)
                 try {
                     result=t.selection.invoke(op,t.job,t.job.context,prefix,registry,space)
