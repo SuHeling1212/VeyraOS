@@ -1,0 +1,9 @@
+// Each task's eight extents pass through all four lanes twice.
+for (turn=0;turn<20;turn++) {
+    sample=native.taskCreate()
+    assert(sample>0)
+    assert(native.taskRelease(sample)==1)
+}
+for (secondary=1;secondary<=3;secondary++) {
+    assert(native.coreBlocks(secondary)>0)
+}

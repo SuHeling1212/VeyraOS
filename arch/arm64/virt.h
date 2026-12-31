@@ -1,4 +1,4 @@
-// EL1 only. Virel virt ABI, 320 MiB single-core configuration.
+// EL1 only. Virel virt ABI, 320 MiB with one scheduler core.
 #define TABLES 0x45000000UL
 #define POOL 0x48200000UL
 #define LIMIT 12
@@ -41,6 +41,26 @@ static void install(U slot,U page) {
 static void clearWords(U addr,U size) {
     for(U off=0;off<size;off+=8) WORD(addr+off)=0;
 }
+// One aligned descriptor per optional secondary. CPU0 alone allocates
+// extents. The ready flag publishes completion of all stores to the range.
+#define CORE(i) (0x48060000UL+64*(i))
+U virel_u64_1_coreDescriptor(U i) { return i>0&&i<4?CORE(i):0; }
+U virel_u64_1_coreBlocks(U i) { return i>0&&i<4?WORD(CORE(i)+56):0; }
+static U coreState(U i) {
+    U value;
+    __asm__ volatile("ldar %0,[%1]":"=r"(value):"r"(CORE(i)):"memory");
+    return value;
+}
+static void clearExtent(U ram,U index) {
+    U i=index%4;
+    if(!i || coreState(i)!=1) { clearWords(ram,BLOCK); return; }
+    WORD(CORE(i)+8)=ram;
+    __asm__ volatile("stlr %0,[%1]; dsb ish; sev"::"r"(2UL),"r"(CORE(i)):"memory");
+}
+static void joinCores(void) {
+    for(U i=1;i<4;i++)
+        while(coreState(i)==2) __asm__ volatile("wfe":::"memory");
+}
 U virel_u64_0_taskCreate(void) {
     for(U s=2;s<LIMIT;s++) {
         U ctx=CONTEXT(s);
@@ -54,7 +74,7 @@ U virel_u64_0_taskCreate(void) {
             if(WORD(owner)) continue;
             WORD(owner)=s;
             U ram=POOL+i*BLOCK;
-            clearWords(ram,BLOCK);
+            clearExtent(ram,count);
             if(count==0){
                 U stack=SLOT(s)+12288;
                 WORD(SLOT(s)+16)=stack|3;
@@ -65,6 +85,7 @@ U virel_u64_0_taskCreate(void) {
             }else WORD(ctx+312)=ram;
             count++;
         }
+        joinCores();
         if(count!=8){
             for(U i=0;i<83;i++) if(WORD(0x48040000UL+i*8)==s) WORD(0x48040000UL+i*8)=0;
             return 0;

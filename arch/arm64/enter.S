@@ -233,3 +233,68 @@ virel_u64_1_stageProbe:
 .Lpayload:
 .incbin "build/probe.bin"
 .Lend:
+
+// QEMU virt PSCI. Secondary cores share only EL1 work descriptors and
+// disjoint physical ranges. They never enter Virel or run EL0 contexts.
+.global virel_u64_2_startCore
+.type virel_u64_2_startCore,%function
+virel_u64_2_startCore:
+    mov x3,x1
+    mov x1,x0
+    adr x2,.Lsecondary
+    mrs x4,mair_el1
+    mrs x5,tcr_el1
+    stp x4,x5,[x3,#16]
+    mrs x4,ttbr0_el1
+    mrs x5,sctlr_el1
+    stp x4,x5,[x3,#32]
+    mrs x4,vbar_el1
+    str x4,[x3,#48]
+    dc cvac,x3
+    dsb sy
+    mov x0,#3
+    movk x0,#0xc400,lsl #16
+    hvc #0
+    cmp x0,#0
+    cset x0,eq
+    ret
+.Lsecondary:
+    msr daifset,#15
+    ldp x4,x5,[x0,#16]
+    msr mair_el1,x4
+    msr tcr_el1,x5
+    ldp x4,x5,[x0,#32]
+    msr ttbr0_el1,x4
+    msr ttbr1_el1,xzr
+    ldr x4,[x0,#48]
+    msr vbar_el1,x4
+    dsb sy
+    tlbi vmalle1
+    dsb sy
+    isb
+    msr sctlr_el1,x5
+    isb
+    mov x1,#1
+    stlr x1,[x0]
+    b .Lnotify
+.LwaitWork:
+    wfe
+    ldar x1,[x0]
+    cmp x1,#2
+    b.ne .LwaitWork
+    ldr x2,[x0,#8]
+    add x3,x2,#512,lsl #12
+.Lzero:
+    stp xzr,xzr,[x2],#16
+    cmp x2,x3
+    b.lo .Lzero
+    ldr x4,[x0,#56]
+    add x4,x4,#1
+    str x4,[x0,#56]
+    mov x1,#1
+    stlr x1,[x0]
+.Lnotify:
+    dsb ish
+    sev
+    b .LwaitWork
+.size virel_u64_2_startCore,.-virel_u64_2_startCore

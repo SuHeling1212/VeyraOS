@@ -10,6 +10,9 @@ assert(native.boardInit()==1)
 assert(CPU.level()==1)
 assert(CPU.id()==0)
 io.println("K1 VeyraOS EL1")
+for (core=1;core<=3;core++) {
+    if native.startCore(core,native.coreDescriptor(core))==0 { break }
+}
 probe=native.taskCreate()
 assert(native.stageProbe(native.probePage(probe))==1)
 assert(probe!=0)
