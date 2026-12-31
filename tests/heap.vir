@@ -1,0 +1,30 @@
+assert(CPU.invoke(66)==1)
+func scratch() {
+    temp=array.fill(160000,33)
+    return temp[159999]
+}
+for (i=0;i<4;i++) { assert(scratch()==33) }
+assert(CPU.invoke(66)==1)
+if CPU.invoke(6)==0 {
+    assert(CPU.invoke(31)==1)
+    a=array.fill(300000,77)
+    assert(CPU.invoke(66)==2)
+    assert(a[299999]==77)
+    worker=CPU.invoke(5)
+    assert(worker>0)
+    assert(CPU.invoke(65536+worker)==1)
+    assert(CPU.invoke(66)==2)
+    assert(CPU.invoke(30)==1)
+    b=array.fill(900000,88)
+    assert(CPU.invoke(66)==5)
+    assert(b[899999]==88 and a[0]==77)
+    assert(a[299999]==77)
+    c=array.fill(750000,99)
+    assert(CPU.invoke(66)==8)
+    assert(c[749999]==99 and a[0]==77 and b[899999]==88)
+    io.println(808)
+} else {
+    x=array.fill(600000,55)
+    assert(CPU.invoke(66)==3)
+    assert(x[599999]==55)
+}

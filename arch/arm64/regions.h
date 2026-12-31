@@ -40,3 +40,29 @@ U virel_u64_2_resizeRegion(U task,U op) {
     invalidate();
     return 1;
 }
+
+// Separate from the manually resizable process region. A managed worker owns
+// its own GC state. Native threads use the leader's translation table.
+U virel_u64_2_heapBlocks(U task,U op) {
+    U s=taskSlot(task);
+    if(!s||op<66||op>73) return 0;
+    if(WORD(CONTEXT(s)+856)!=SLOT(s)) s=WORD(CONTEXT(s)+872);
+    if(s<2||s>=LIMIT) return 0;
+    U count=1;
+    while(count<8 && WORD(SLOT(s)+8*(64+count))) count++;
+    U want=op-65;
+    if(want<=count) return count;
+    U selected[7],found=0;
+    for(U i=0;i<83 && found<want-count;i++)
+        if(!EXTENT_OWNER(i)) selected[found++]=i;
+    if(found!=want-count) return 0;
+    for(U j=0;j<found;j++) {
+        EXTENT_OWNER(selected[j])=s;
+        clearExtent(POOL+BLOCK*selected[j],j);
+    }
+    joinCores();
+    for(U j=0;j<found;j++)
+        WORD(SLOT(s)+8*(64+count+j))=(POOL+BLOCK*selected[j])|0x745UL|(3UL<<53);
+    invalidate();
+    return want;
+}

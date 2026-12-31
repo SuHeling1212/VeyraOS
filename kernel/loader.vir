@@ -326,6 +326,7 @@ class Jobs {
         }
         else if op==24 { t.answer(t.job.closeEndpoint()) }
         else if op>=19 and op<=23 and t.job.frameReady() { t.answer(devices.frame(t.job,t.job.context,op)) }
+        else if op>=66 and op<=73 { t.answer(native.heapBlocks(t.context,op)) }
         else if op>=30 and op<=63 { t.answer(native.resizeRegion(t.job.context,op)) }
         else if (op==64 or op==65) and t.job.stagingReady() { t.answer(native.regionPage(t.job.context,op)) }
         else if op>=100 and op<110 { this.launchChild(t,op-100,registry,screen) }

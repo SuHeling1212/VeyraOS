@@ -98,6 +98,7 @@ U virel_u64_0_taskCreate(void) {
             for(U i=0;i<83;i++) if(WORD(0x48040000UL+i*8)==s) WORD(0x48040000UL+i*8)=0;
             return 0;
         }
+        WORD(SLOT(s)+64*8)=WORD(SLOT(s)+3*8); // first managed heap block
         WORD(SLOT(s)+72)=(SLOT(s)+4096)|3;
         install(s,WORD(ctx+312));
         WORD(ctx+856)=SLOT(s);
