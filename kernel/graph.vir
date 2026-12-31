@@ -3,6 +3,10 @@ import "objects.vir"
 import "store.vir"
 
 // EL1 graph manager. Durable identity is independent of transient registry slots.
+class WriteTicket {
+    status=1
+    version=0
+}
 class Graph {
     private registry=null(Registry)
     private tree=null(Directory)
@@ -70,7 +74,27 @@ class Graph {
     private epoch=new Epoch()
     private written=0
     private scanFields=false
+    private pending=null(WriteTicket)
+    func poll() {
+        if not this.pending.exists() { return false }
+        result=native.graphPoll()
+        if result==1 { return true }
+        if result==2 {
+            this.generation++
+            this.written=this.pending.version
+        }
+        this.pending.status=result
+        this.pending=null(WriteTicket)
+        return false
+    }
+    func submit() {
+        if this.poll() { return null(WriteTicket) }
+        ticket=new WriteTicket()
+        this.snapshot(ticket)
+        return ticket
+    }
     func sync() {
+        while this.poll() {}
         if this.scanFields or this.epoch.version!=this.written { this.checkpoint() }
     }
     func entry(name) {
@@ -186,6 +210,10 @@ class Graph {
         return true
     }
     func checkpoint() {
+        while this.poll() {}
+        this.snapshot(null(WriteTicket))
+    }
+    private func snapshot(ticket) {
         // Trace into a new dense table. Runtime references are never cloned.
         expired=array.fill(0,"")
         for path in this.roots {
@@ -201,14 +229,14 @@ class Graph {
                 target=old[previous[key]-1]
                 if target.exists() { this.roots[key]=this.track(target) }
             }
-            this.writeGraph()
+            this.writeGraph(ticket)
         } catch e {
             this.objects=old
             this.roots=previous
             throw e
         }
     }
-    private func writeGraph() {
+    private func writeGraph(ticket) {
         cursor=0
         while cursor<#this.objects {
             node=this.objects[cursor]
@@ -256,10 +284,17 @@ class Graph {
         }
         if this.generation>0 and native.sameGraph(output.pos)==1 {
             this.written=this.epoch.version
+            if ticket.exists() { ticket.status=2 }
             return
         }
         next=this.generation+1
         if native.diskSeal(next,output.pos)!=1 { throw "graph generation exhausted" }
+        if ticket.exists() {
+            ticket.version=this.epoch.version
+            if native.graphSubmit(next%2)!=1 { throw "graph submission failed" }
+            this.pending=ticket
+            return
+        }
         if native.graphIO(1,next%2)!=1 { throw "graph write failed" }
         assert(native.rememberGraph()==1)
         this.generation=next

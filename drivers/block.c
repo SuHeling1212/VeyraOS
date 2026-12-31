@@ -36,7 +36,14 @@ U virel_u64_1_diskInit(U dev) {
     fence(); REG(68)=1; REG(112)=15; fence();
     return 1;
 }
-static U block(U op,U bank,U offset) {
+#define PREVIOUS (DATA+CAP)
+#define FROZEN (PREVIOUS+CAP)
+#define STARTED MEM(U,104)
+#define STATE MEM(U,112)
+#define FIRST MEM(U,120)
+#define CURSOR MEM(U,128)
+#define PHASE MEM(U,136)
+static U submit(U op,U bank,U offset) {
     U dev=MEM(U,0);
     if(!dev || bank>=REG(256)/8 || (op>1 && op!=4)) return 0;
     MEM(U,64)=op; MEM(U,72)=op==4?0:bank*8;
@@ -47,21 +54,64 @@ static U block(U op,U bank,U offset) {
     H idx=MEM(H,514);
     MEM(H,516+2*(idx%8))=0;
     fence(); MEM(H,514)=++idx; fence(); REG(80)=0;
-    U start,hz,now;
-    __asm__ volatile("mrs %0,cntfrq_el0":"=r"(hz));
-    __asm__ volatile("mrs %0,cntvct_el0":"=r"(start));
-    do {
-        if(MEM(H,1026)==idx){
-            fence(); REG(100)=REG(96);
-            return MEM(B,80)==0;
-        }
-        __asm__ volatile("mrs %0,cntvct_el0":"=r"(now));
-    } while(now-start<5*hz);
-    // Do not reuse a DMA queue when a request may still be in flight.
+    STARTED=virel_u64_0_clockMillis();
+    return 1;
+}
+// 1 in flight, 2 completed, 3 failed. Only one descriptor chain is active.
+static U completion(void) {
+    U dev=MEM(U,0);
+    if(!dev) return 3;
+    if(MEM(H,1026)==MEM(H,514)) {
+        fence(); REG(100)=REG(96);
+        return MEM(B,80)==0?2:3;
+    }
+    if(virel_u64_0_clockMillis()-STARTED<5000) return 1;
+    // Retire the queue before its DMA memory could be reused.
     REG(112)=0;
     fence();
     MEM(U,0)=0;
-    return 0;
+    return 3;
+}
+static U nextWrite(void) {
+    if(CURSOR<MEM(W,FROZEN+8)) {
+        U off=CURSOR;
+        CURSOR+=4096;
+        return submit(1,FIRST+off/4096,FROZEN-DATA+off);
+    }
+    PHASE++;
+    if(PHASE==2) return submit(1,FIRST,FROZEN-DATA);
+    return submit(4,0,0);
+}
+U virel_u64_0_graphPoll(void) {
+    if(STATE!=1) return STATE;
+    U result=completion();
+    if(result==1) return 1;
+    if(result==3) { STATE=3; return 3; }
+    if(PHASE==3) {
+        U end=MEM(W,FROZEN+8);
+        for(U i=0;i<end;i++) MEM(B,PREVIOUS+i)=MEM(B,FROZEN+i);
+        STATE=2;
+    } else if(!nextWrite()) STATE=3;
+    return STATE;
+}
+U virel_u64_1_graphSubmit(U bank) {
+    U end=MEM(W,DATA+8);
+    if(STATE==1 || bank>1 || end<16 || end>CAP) return 0;
+    // Capture an immutable image. DATA may subsequently hold another disk read.
+    for(U i=0;i<((end+4095)&~4095UL);i+=8) MEM(U,FROZEN+i)=MEM(U,DATA+i);
+    FIRST=64+32*bank;
+    PHASE=0;
+    CURSOR=4096;
+    STATE=nextWrite()?1:3;
+    return STATE==1;
+}
+static U block(U op,U bank,U offset) {
+    // Legacy synchronous callers serialize behind a background transaction.
+    while(STATE==1) virel_u64_0_graphPoll();
+    if(!submit(op,bank,offset)) return 0;
+    U status;
+    do { status=completion(); } while(status==1);
+    return status==2;
 }
 U virel_u64_2_diskPut(U i,U value) {
     if(i>=CAP||value>255) return 0;
@@ -152,7 +202,6 @@ U virel_u64_2_loadApp(U handle,U index) {
 }
 
 // Exact comparison, not a hash. Snapshot shadow stays inside the EL1 scratch area.
-#define PREVIOUS (DATA+CAP)
 U virel_u64_0_rememberGraph(void) {
     U end=MEM(W,DATA+8);
     if(end<16||end>CAP) return 0;

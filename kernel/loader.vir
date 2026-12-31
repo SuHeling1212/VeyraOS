@@ -11,6 +11,7 @@ class Job extends Resource {
     paused=false
     quantum=62500
     state=null(Resource)
+    ticket=null(WriteTicket)
     inbox=[]
     parentJob=null(Job)
     childResult=[]
@@ -69,7 +70,13 @@ class Job extends Resource {
     }
     func invoke(op,registry,space) {
         reply=0
-        if op==4 and this.state.exists() and space.exists() {
+        if op==10 and this.state.exists() and space.exists() {
+            try {
+                submitted=space.submit()
+                if submitted.exists() { this.ticket=submitted; reply=1 }
+            } catch failure { reply=0 }
+        } else if op==11 and this.ticket.exists() { reply=this.ticket.status }
+        else if op==4 and this.state.exists() and space.exists() {
             try { space.sync(); reply=1 } catch err { reply=0 }
         } else if op>=62000 and op<=64256 { reply=this.memoryOp(op) }
         else if op>=256 and op<=511 {
@@ -300,6 +307,7 @@ class Jobs {
     }
     func tick(registry,devices,console,screen,space,idle) {
         delay=10
+        if space.exists() and space.poll() { delay=1 }
         batch=array.empty(Thread)
         width=native.schedulerWidth()
         for (attempt=0;attempt<#this.threads;attempt++) {
