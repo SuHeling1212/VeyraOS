@@ -1,5 +1,7 @@
 if not Persistent.has("Home") {
     home=new Document("home") at Persistent.Home
+    archived=new ArchivedRecord("old","User",["startupSlot","number","9","accent","number","5"])
+    Persistent.publish("Users.old",archived)
     home.edit("维瑞尔")
     home.title="更新后的文档"
     home.visible=false
@@ -58,3 +60,8 @@ assert(current.type()=="Document")
 assert(current.reflectGet("title","")=="更新后的文档")
 assert(current.reflectGet("revision",0)==2 ** 91 / 3)
 assert(not current.reflectGet("visible",true))
+savedProfile=Persistent.entry("Users.old")
+assert(savedProfile.type()=="ArchivedRecord")
+assert(savedProfile.storedType()=="User")
+assert(savedProfile.archivedFields()[2]=="9")
+assert(savedProfile.archivedFields()[5]=="5")

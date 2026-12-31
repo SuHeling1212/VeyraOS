@@ -7,7 +7,6 @@ import "store.vir"
 import "drivers.vir"
 import "scheduler.vir"
 import "objects.vir"
-import "sessions.vir"
 import "memory.vir"
 assert(native.earlyInit()==1)
 assert(native.boardInit()==1)
@@ -205,10 +204,18 @@ try {
 }
 pending=false
 jobs=new Jobs(registry)
-sessions=new Sessions(registry,Persistent)
-launch=sessions.startup()
-if launch>=0 and storageReady {
-    if not jobs.start(launch,registry,screen,sessions.current) { io.println("startup failed") }
+// Offline boot policy. Only the first live job receives these launch grants.
+initialSlot=-1
+initialInstallation=0
+initialGrants=""
+if initialSlot>=0 {
+    if storageReady and jobs.startBound(initialSlot,registry,screen,initialInstallation) {
+        initialJob=jobs.find(initialSlot)
+        for digit in string.encode(initialGrants) {
+            assert(jobs.authorize(registry,initialJob,digit-48,2))
+        }
+        io.println("init started")
+    } else { io.println("init unavailable") }
 }
 command=0
 recipient=null(Job)
@@ -235,8 +242,8 @@ while true {
                 if jobs.authorize(registry,recipient,byte-48,level) { io.println("updated") }
                 else { io.println("app rejected") }
             } else if extra==99 or extra==109 {
-                targetJob=jobs.find(byte-48,sessions.current)
-                if targetJob.exists() and targetJob.session==sessions.current and recipient!=targetJob {
+                targetJob=jobs.find(byte-48)
+                if targetJob.exists() and recipient!=targetJob {
                     if extra==99 { recipient.destination=targetJob }
                     else { recipient.revokePages(); recipient.peer=targetJob }
                     io.println("connected")
@@ -248,52 +255,20 @@ while true {
             recipient=null(Job)
         } else if pending {
             pending=false
-            if command==85 {
-                if byte>=48 and byte<=57 and sessions.select(byte-48,registry,Persistent) {
-                    io.println(sessions.current.user.name())
-                    launch=sessions.startup()
-                    if launch>=0 and storageReady and not jobs.find(launch,sessions.current).exists() {
-                        if not jobs.start(launch,registry,screen,sessions.current) { io.println("startup failed") }
-                    }
-                } else { io.println("login failed") }
-            } else if command==0 and byte==85 {
-                command=85
-                pending=true
-            } else if not sessions.current.exists() or not sessions.current.awake {
-                io.println("locked")
-            } else if command==0 and byte==76 {
-                sessions.suspend()
-                io.println("locked")
-            } else if command==0 and byte==81 {
-                jobs.logout(sessions.current,registry,Persistent)
-                sessions.close(registry)
-                io.println("logged out")
-            } else if command==0 and byte==87 {
-                io.println(sessions.current.user.name())
-            } else if command==0 and (byte==65 or byte==84) {
-                command=byte
-                pending=true
-            } else if command==65 or command==84 {
-                n=byte-48
-                if byte==45 { n=-1 }
-                if (byte==45 or (byte>=48 and byte<=57)) and sessions.configure(Persistent,n,command==84) { io.println("updated") }
-                else { io.println("setting failed") }
-            } else if command==0 and (byte==33 or byte==98 or byte==110 or byte==119 or byte==122 or byte==116 or byte==118 or byte==101 or byte==120) and not sessions.privileged(registry) {
-                io.println("denied")
-            } else if command==33 {
+            if command==33 {
                 if byte==114 or byte==111 or byte==115 { powerControl(byte,Persistent,storageReady) }
                 else { io.println("unknown power command") }
             } else if byte>=48 and byte<=57 {
                 slot=byte-48
-                job=jobs.find(slot,sessions.current)
+                job=jobs.find(slot)
                 if command==102 {
                     if not job.exists() and storageReady {
-                        if jobs.start(slot,registry,screen,sessions.current) { job=jobs.find(slot,sessions.current) }
+                        if jobs.start(slot,registry,screen) { job=jobs.find(slot) }
                     }
                     if job.exists() { foreground=job; io.println("attached") }
                     else { io.println("no job") }
                 } else if command==0 {
-                    if not storageReady or not jobs.start(slot,registry,screen,sessions.current) { io.println("app rejected") }
+                    if not storageReady or not jobs.start(slot,registry,screen) { io.println("app rejected") }
                 } else if not job.exists() { io.println("no job") }
                 else if command==101 or command==120 or command==105 or command==99 or command==109 { recipient=job; extra=command }
                 else if command==117 { job.revokePages(); io.println("unmapped") }
@@ -330,7 +305,7 @@ while true {
                 pending=true
             } else { io.println("app rejected") }
         } else if byte==29 { pending=true; command=0 }
-        else if sessions.current.exists() and sessions.current.awake { assert(devices.write(console,root,byte)) }
+        else { assert(devices.write(console,root,byte)) }
     }
     jobs.tick(registry,devices,console,screen,Persistent,byte<0)
 }

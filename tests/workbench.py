@@ -32,7 +32,7 @@ def boot(restored):
             until(b'K15 recovery')
             send(b'\x1df0')
             start=until(b'\x1b[?25h')
-            assert 'OBJECTS' in start and 'TERMINAL' in start and 'VEYRA  local' in start
+            assert 'OBJECTS' in start and 'TERMINAL' in start and 'VEYRA  app' in start
             if restored:
                 assert '笔记' in start
                 panel=keys('open 笔记\r')

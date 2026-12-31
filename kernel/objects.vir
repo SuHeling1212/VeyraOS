@@ -33,6 +33,8 @@ class Resource {
     }
     func related() { return this.targets }
 
+    public func storedType() { return this.type() }
+    public func archivedFields() { return array.fill(0,"") }
     public func persistentActor() { return true }
     private epoch=new Epoch()
     func observe(clock) { this.epoch=clock }

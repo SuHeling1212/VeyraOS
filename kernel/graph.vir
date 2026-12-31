@@ -146,7 +146,7 @@ class Graph {
         index=array.indexOf(this.objects,obj)
         if index>=0 { return index+1 }
         if not graphType(obj.type()) { throw "unsupported graph type" }
-        if obj.type()!="Resource" and obj.type()!="AppRecord" and obj.type()!="User" { this.scanFields=true }
+        if obj.type()=="Document" { this.scanFields=true }
         obj.observe(this.epoch)
         this.registry.adopt(obj)
         if obj.identity()==0 {
@@ -165,10 +165,10 @@ class Graph {
         // Pass one creates exactly one instance for every reachable identity.
         for (i=0;i<count;i++) {
             kind=input.get()
-            obj=instantiate(kind,input.get())
-            if kind!="Resource" and kind!="AppRecord" and kind!="User" { this.scanFields=true }
+            obj=instantiate(kind,input.get(),input)
+            if obj.type()=="Document" { this.scanFields=true }
             this.registry.adopt(obj)
-            restoreFields(input,obj)
+            if obj.type()!="ArchivedRecord" { restoreFields(input,obj) }
             obj.observe(this.epoch)
             obj.identify(number(input.get()))
             obj.edit(input.get())
@@ -291,7 +291,7 @@ class Graph {
         output.put(string(this.sequence))
         output.put(string(#this.objects))
         for obj in this.objects {
-            output.put(obj.type())
+            output.put(obj.storedType())
             output.put(obj.name())
             writeFields(output,obj)
             output.put(string(obj.identity()))

@@ -1,10 +1,17 @@
 import "objects.vir"
 
 // Restore only explicitly registered types. Constructors must be side-effect free.
-class User extends Resource {
-    startupSlot=-1
-    accent=6
-    init(name) { super(name) }
+// A retired graph2 schema is inert. Preserve the wire fields across checkpoints.
+class ArchivedRecord extends Resource {
+    private tag=""
+    private data=[""]
+    init(name,tag,data) {
+        super(name)
+        this.tag=tag
+        this.data=data
+    }
+    public func storedType() { return this.tag }
+    public func archivedFields() { return this.data }
 }
 class AppRecord extends Resource {
     init(name) { super(name) }
@@ -16,18 +23,30 @@ class Document extends Resource {
     init(name) { super(name) }
 }
 func graphType(kind) {
-    return kind=="User" or kind=="AppRecord" or kind=="Resource" or kind=="Document"
+    return kind=="ArchivedRecord" or kind=="AppRecord" or kind=="Resource" or kind=="Document"
 }
-func instantiate(kind,name) {
+func instantiate(kind,name,input) {
     obj=null(Resource)
     if kind=="Resource" { obj=new Resource(name) }
-    else if kind=="User" { obj=new User(name) }
+    else if kind=="User" {
+        // Only the retired two-scalar format is accepted.
+        if input.get()!="2" { throw "invalid archived record" }
+        data=array.fill(6,"")
+        for (i=0;i<6;i++) { data[i]=input.get() }
+        if data[1]!="number" or data[4]!="number" { throw "invalid archived field" }
+        obj=new ArchivedRecord(name,kind,data)
+    }
     else if kind=="AppRecord" { obj=new AppRecord(name) }
     else if kind=="Document" { obj=new Document(name) }
     else { throw "unknown graph class" }
     return obj
 }
 func writeFields(out,obj) {
+    if obj.type()=="ArchivedRecord" {
+        out.put("2")
+        for part in obj.archivedFields() { out.put(part) }
+        return
+    }
     fields=obj.reflectFields()
     types=obj.reflectTypes()
     out.put(string(#fields))

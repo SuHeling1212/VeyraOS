@@ -39,6 +39,12 @@ if test "${VEYRA_TEST_PANIC:-0}" = 1; then
     aarch64-linux-gnu-gcc -c tests/panic.S -o build/panic.o
     aarch64-linux-gnu-objcopy -O binary -j .text build/panic.o build/panic.bin
 fi
+if test -n "${VEYRA_INIT_SLOT:-}${VEYRA_INIT_GRANTS:-}"; then
+    mkdir -p build/check
+    if test "$entry" = kernel/main.vir; then cp kernel/*.vir build/check/; fi
+    python3 tools/init.py "$entry"
+    entry=build/check/main.vir
+fi
 set -- --target arm64-virt-runtime "$entry" -o build/veyra.elf --native-object build/virt.o --native-object build/enter.o --native-object build/boot.o --mmu off --allow-hardware uart0 --opt-level "${OPT:-2}"
 if test "${VEYRA_TEST_PANIC:-0}" = 1; then set -- "$@" --native-object build/panic.o; fi
 "${VIRELC:-../repo/virelc}" "$@"
