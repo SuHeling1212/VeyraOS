@@ -24,3 +24,44 @@ fresh=native.taskCreate()
 assert(native.resume(handles[9],100)==-1)
 assert(native.frameMap(fresh,1,pages[0])==0)
 assert(native.taskRelease(fresh)==1)
+
+// Exercise head, middle and tail unlink and slot reuse with a live grant.
+firstTask=native.taskCreate()
+secondTask=native.taskCreate()
+oldPage=native.frameAlloc()
+assert(native.frameMap(firstTask,1,oldPage)==1)
+assert(native.frameMap(secondTask,1,oldPage)==1)
+assert(native.frameMap(firstTask,256,oldPage)==1)
+assert(native.frameUnmap(secondTask,1)==1)
+assert(native.frameMap(secondTask,256,oldPage)==1)
+assert(native.taskRelease(firstTask)==1)
+replacementTask=native.taskCreate()
+otherFrame=native.frameAlloc()
+assert(native.frameMap(replacementTask,1,otherFrame)==1)
+assert(native.frameFree(oldPage)==1)
+assert(native.frameMap(replacementTask,1,oldPage)==0)
+assert(native.frameMap(replacementTask,1,otherFrame)==0)
+recycledFrame=native.frameAlloc()
+assert(recycledFrame!=oldPage)
+assert(native.frameMap(secondTask,256,recycledFrame)==1)
+assert(native.frameRevoke(secondTask,256,oldPage)==0)
+assert(native.frameFree(oldPage)==0)
+assert(native.frameRevoke(secondTask,256,recycledFrame)==1)
+assert(native.frameFree(recycledFrame)==1)
+assert(native.frameFree(otherFrame)==1)
+assert(native.taskRelease(secondTask)==1)
+assert(native.taskRelease(replacementTask)==1)
+
+// Fill the entire physical pool, return every frame in a permutation,
+// then verify that every old handle is stale after reuse.
+physicalFrames=array.fill(6144,0)
+for (arenaRound=0;arenaRound<2;arenaRound++) {
+    for (allocIndex=0;allocIndex<6144;allocIndex++) {
+        allocatedFrame=native.frameAlloc()
+        assert(allocatedFrame!=0)
+        assert(native.frameFree(physicalFrames[allocIndex])==0)
+        physicalFrames[allocIndex]=allocatedFrame
+    }
+    assert(native.frameAlloc()==0)
+    for (freeIndex=0;freeIndex<6144;freeIndex++) { assert(native.frameFree(physicalFrames[(freeIndex*2053)%6144])==1) }
+}

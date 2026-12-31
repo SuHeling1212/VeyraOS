@@ -156,6 +156,7 @@ U virel_u64_2_threadCreate(U leader,U caller) {
     WORD(ctx+296)=SERIAL/2;
     return SERIAL/2;
 }
+#include "frames.h"
 U virel_u64_1_taskRelease(U handle) {
     U slot=taskSlot(handle);
     if(!slot) return 0;
@@ -165,49 +166,11 @@ U virel_u64_1_taskRelease(U handle) {
         WORD(SLOT(root)+8*(10+slot))=0;
         invalidate();
     }
+    for(U n=1;n<=256;n++) if(GRANT(slot,n)) detachPage(slot,n);
     clearWords(SLOT(slot),16384);
     invalidate();
     for(U i=0;i<83;i++) if(WORD(0x48040000UL+i*8)==slot) WORD(0x48040000UL+i*8)=0;
     return 1;
-}
-static U page(U index) { return 0x52800000UL+4096*index; }
-static U descriptor(U index) { return page(index)|0x747UL|(3UL<<53); }
-U virel_u64_0_frameAlloc(void) {
-    for(U i=0;i<6144;i++) if(!FRAME_ID(i)) {
-        if(FRAME_ID(6144)==~0UL) return 0;
-        clearWords(page(i),4096);
-        FRAME_ID(i)=++FRAME_ID(6144);
-        return FRAME_ID(i);
-    }
-    return 0;
-}
-U virel_u64_3_frameMap(U task,U n,U id) {
-    U slot=taskSlot(task);
-    if(!slot||!n||n>256||!id||GRANT(slot,n)) return 0;
-    for(U i=0;i<6144;i++) if(FRAME_ID(i)==id) {
-        GRANT(slot,n)=descriptor(i);
-        invalidate();
-        return 1;
-    }
-    return 0;
-}
-U virel_u64_2_frameUnmap(U task,U n) {
-    U slot=taskSlot(task);
-    if(!slot||!n||n>256||!GRANT(slot,n)) return 0;
-    GRANT(slot,n)=0;
-    invalidate();
-    return 1;
-}
-U virel_u64_1_frameFree(U id) {
-    if(!id) return 0;
-    for(U i=0;i<6144;i++) if(FRAME_ID(i)==id) {
-        for(U s=2;s<LIMIT;s++) for(U n=1;n<=256;n++)
-            if(GRANT(s,n)==descriptor(i)) GRANT(s,n)=0;
-        invalidate();
-        FRAME_ID(i)=0;
-        return 1;
-    }
-    return 0;
 }
 U virel_u64_1_eventValue(U task) {
     U s=taskSlot(task);
@@ -229,16 +192,6 @@ U virel_u64_0_clockMillis(void) {
     __asm__ volatile("isb; mrs %0,cntvct_el0; mrs %1,cntfrq_el0":"=r"(now),"=r"(hz));
     return now/hz*1000+(now%hz)*1000/hz;
 }
-// Remove only the mapping made by this grant, never a replacement page.
-U virel_u64_3_frameRevoke(U task,U n,U id) {
-    U s=taskSlot(task);
-    if(!s || !n || n>256 || !id) return 0;
-    for(U i=0;i<6144;i++)
-        if(FRAME_ID(i)==id && GRANT(s,n)==descriptor(i))
-            return virel_u64_2_frameUnmap(task,n);
-    return 0;
-}
-
 // CPU0 issues each handle at most once per batch. State 3 owns the
 // selected context until the issuing CPU observes state 1 again.
 U virel_u64_3_dispatchCore(U i,U task,U ticks) {
