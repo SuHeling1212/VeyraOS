@@ -12,6 +12,8 @@ class Job extends Resource {
     quantum=62500
     state=null(Resource)
     inbox=[]
+    parentJob=null(Job)
+    childResult=[]
     destination=null(Job)
     peer=null(Job)
     private pages=[]
@@ -54,6 +56,7 @@ class Job extends Resource {
     }
     init(index,handle) {
         super("app")
+        this.childResult=array.fill(10,0)
         this.pages=array.fill(257,0)
         this.slot=index
         this.context=handle
@@ -92,6 +95,7 @@ class Thread {
     parent=0
     waiting=false
     joining=0
+    waitSlot=-1
     wake=0
     result=0
     init(job,context,parent) {
@@ -101,7 +105,7 @@ class Thread {
     }
     func answer(value) { assert(native.reply(this.context,value)==1) }
     func runnable() {
-        if this.result!=0 or this.job.paused or this.joining!=0 { return false }
+        if this.result!=0 or this.job.paused or this.joining!=0 or this.waitSlot>=0 { return false }
         if this.waiting {
             if #this.job.inbox==0 { return false }
             this.answer(this.job.inbox[0])
@@ -115,6 +119,53 @@ class Jobs {
     private threads=array.empty(Thread)
     private active=array.empty(Job)
     private cursor=0
+    private executables=array.empty(Resource)
+    init(registry) {
+        for (i=0;i<10;i++) {
+            this.executables=array.append(this.executables,registry.create("launch"+string(i)))
+        }
+    }
+    func authorize(registry,actor,slot,level) {
+        if slot<0 or slot>=10 or not actor.exists() { return false }
+        return registry.policy(this.executables[slot]).set(registry.root(),actor,level)
+    }
+    private func launchChild(t,slot,registry,screen) {
+        j=t.job
+        if j.childResult[slot]!=0 or not registry.policy(this.executables[slot]).allows(j,2) {
+            t.answer(0)
+            return
+        }
+        if not this.start(slot,registry,screen) { t.answer(0); return }
+        child=this.find(slot)
+        child.parentJob=j
+        j.childResult[slot]=-1
+        t.answer(registry.id(child))
+    }
+    private func waitChild(t,slot) {
+        result=t.job.childResult[slot]
+        if result>=0 {
+            t.job.childResult[slot]=0
+            t.answer(result)
+            return
+        }
+        for other in this.threads {
+            if other.job==t.job and other.waitSlot==slot { t.answer(0); return }
+        }
+        t.waitSlot=slot
+    }
+    private func notifyParent(j,status) {
+        if not j.parentJob.exists() { return }
+        parent=j.parentJob
+        parent.childResult[j.slot]=status
+        for item in this.threads {
+            if item.job==parent and item.waitSlot==j.slot {
+                item.waitSlot=-1
+                parent.childResult[j.slot]=0
+                item.answer(status)
+                return
+            }
+        }
+    }
     func find(slot) {
         for j in this.active { if j.slot==slot { return j } }
         return null(Job)
@@ -138,7 +189,7 @@ class Jobs {
         if j.paused { return "paused" }
         sleeping=false
         for t in this.threads {
-            if t.job==j and t.result==0 and not t.waiting and t.joining==0 {
+            if t.job==j and t.result==0 and not t.waiting and t.joining==0 and t.waitSlot<0 {
                 if t.wake<=native.clockMillis() { return "running" }
                 sleeping=true
             }
@@ -193,7 +244,8 @@ class Jobs {
         }
         if consumed { this.forget(t) }
     }
-    func finish(j,registry,screen,space) {
+    func finish(j,registry,space,status) {
+        this.notifyParent(j,status)
         this.active=array.remove(this.active,array.indexOf(this.active,j))
         i=#this.threads
         while i>0 {
@@ -211,14 +263,17 @@ class Jobs {
             try { space.sync() } catch err { io.println("checkpoint failed") }
         }
     }
-    private func syscall(t,registry,space) {
+    private func syscall(t,registry,screen,space) {
         op=native.eventValue(t.context)
         if op==3 { t.waiting=true }
         else if op==5 { this.spawn(t,false) }
         else if op==6 {
             if t.parent==0 { t.answer(0) }
             else { t.answer(t.context) }
-        } else if op>=65536 { this.join(t,op-65536) }
+        } else if op==7 { t.answer(registry.id(t.job)) }
+        else if op>=100 and op<110 { this.launchChild(t,op-100,registry,screen) }
+        else if op>=110 and op<120 { this.waitChild(t,op-110) }
+        else if op>=65536 { this.join(t,op-65536) }
         else if op>=1000 and op<=61000 {
             t.wake=native.clockMillis()+op-1000
             t.answer(1)
@@ -231,11 +286,13 @@ class Jobs {
         if event==4 and devices.write(console,j,native.eventValue(t.context)) { return }
         if event==7 { this.spawn(t,true); return }
         if event==6 {
-            try { this.syscall(t,registry,space); return }
+            try { this.syscall(t,registry,screen,space); return }
             catch err { io.println("app service error") }
         }
         if t.parent!=0 { this.exited(t,event); return }
-        this.finish(j,registry,screen,space)
+        status=1
+        if event!=0 { status=2 }
+        this.finish(j,registry,space,status)
         if event==0 { io.println("app exited") }
         else { io.println("app rejected") }
     }

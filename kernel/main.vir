@@ -181,7 +181,7 @@ try {
     io.println("recovery console")
 }
 pending=false
-jobs=new Jobs()
+jobs=new Jobs(registry)
 command=0
 recipient=null(Job)
 extra=0
@@ -190,7 +190,12 @@ while true {
     if byte>=0 {
         if extra!=0 {
             if not recipient.exists() { io.println("no job") }
-            else if extra==99 or extra==109 {
+            else if extra==101 or extra==120 {
+                level=0
+                if extra==101 { level=2 }
+                if jobs.authorize(registry,recipient,byte-48,level) { io.println("updated") }
+                else { io.println("app rejected") }
+            } else if extra==99 or extra==109 {
                 targetJob=jobs.find(byte-48)
                 if targetJob.exists() and recipient!=targetJob {
                     if extra==99 { recipient.destination=targetJob }
@@ -213,16 +218,16 @@ while true {
                 if command==0 {
                     if not storageReady or not jobs.start(slot,registry,screen) { io.println("app rejected") }
                 } else if not job.exists() { io.println("no job") }
-                else if command==105 or command==99 or command==109 { recipient=job; extra=command }
+                else if command==101 or command==120 or command==105 or command==99 or command==109 { recipient=job; extra=command }
                 else if command==117 { job.revokePages(); io.println("unmapped") }
                 else if command==100 { job.destination=null(Job); io.println("disconnected") }
                 else if command==112 { job.paused=true; io.println("paused") }
                 else if command==114 { job.paused=false; io.println("resumed") }
-                else if command==107 { jobs.finish(job,registry,screen,Persistent); io.println("killed") }
+                else if command==107 { jobs.finish(job,registry,Persistent,3); io.println("killed") }
                 else if command==104 { job.quantum=125000; io.println("high") }
                 else if command==108 { job.quantum=62500; io.println("normal") }
                 else { io.println(jobs.status(job)) }
-            } else if command==0 and (byte==33 or byte==109 or byte==117 or byte==99 or byte==100 or byte==105 or byte==112 or byte==114 or byte==107 or byte==104 or byte==108 or byte==115) {
+            } else if command==0 and (byte==101 or byte==120 or byte==33 or byte==109 or byte==117 or byte==99 or byte==100 or byte==105 or byte==112 or byte==114 or byte==107 or byte==104 or byte==108 or byte==115) {
                 command=byte
                 pending=true
             } else { io.println("app rejected") }
