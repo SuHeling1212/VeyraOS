@@ -1,0 +1,36 @@
+for (i=1;i<=3;i++) { assert(CPU.invoke(62000+i)==1) }
+Shared.store(512,4242)
+assert(CPU.invoke(21)==0)
+io.println(1)
+CPU.invoke(3)
+assert(CPU.invoke(21)==1)
+assert(CPU.invoke(21)==0)
+assert(CPU.invoke(23)==0)
+io.println(2)
+for (i=0;i<16;i++) {
+    n=0
+    while n==0 { n=CPU.invoke(22) }
+    assert(Shared.load(512)==n-1)
+    assert(Shared.load(513)==3221225985)
+    assert(Shared.load(514)==6000+i)
+    assert(CPU.invoke(23)==n)
+}
+Shared.store(512,1473)
+assert(CPU.invoke(23)==0)
+io.println(3)
+CPU.invoke(3)
+for (j=0;j<4;j++) {
+    assert(CPU.invoke(22)==2)
+    assert(Shared.load(515)==j)
+}
+assert(CPU.invoke(22)==0)
+io.println(7)
+CPU.invoke(3)
+assert(CPU.invoke(22)==0)
+assert(CPU.invoke(24)==0)
+io.println(6)
+CPU.invoke(3)
+Shared.store(512,4242)
+assert(CPU.invoke(21)==1)
+assert(CPU.invoke(22)==0)
+assert(CPU.invoke(23)==0)

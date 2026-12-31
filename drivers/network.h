@@ -29,7 +29,7 @@ static U bindQueue(U dev,U index,U q) {
 U virel_u64_1_netInit(U dev) {
     if(dev<0xa000000 || dev>=0xa004000 || dev%512) return 0;
     if(REG(0)!=0x74726976 || REG(4)!=2 || REG(8)!=1) return 0;
-    clearWords(NET,32768);
+    clearWords(NET,0x20000);
     REG(112)=0;
     fence();
     REG(112)=3;
@@ -62,23 +62,42 @@ static U netPages(U task,U *pages) {
     return 1;
 }
 #define BYTEWORD(i) WORD(pages[(i)/512]+8*((i)%512))
-U virel_u64_1_netReceive(U task) {
-    U dev=AT(U,NET),pages[3];
-    if(!dev||!netPages(task,pages)||AT(H,RXQ+514)==SEEN) return 0;
+#define BOUND AT(U,NET+16)
+static U pullFrame(U dev,U *idOut) {
+    if(!dev||AT(H,RXQ+514)==SEEN) return 0;
     fence();
     U used=RXQ+516+8*(SEEN%8);
     U id=AT(W,used),size=AT(W,used+4);
     if(id>=8) { REG(112)=0; AT(U,NET)=0; return 0; }
+    *idOut=id;
+    return size;
+}
+static void recycle(U dev,U id) {
+    SEEN++;
+    REG(100)=REG(96);
+    netPost(RXQ,id);
+    REG(80)=0;
+}
+U virel_u64_1_netReceive(U task) {
+    U dev=AT(U,NET),pages[3],id=8;
+    if(BOUND||!netPages(task,pages)) return 0;
+    U size=pullFrame(dev,&id);
+    if(id==8) return 0;
     U n=0;
     if(size>=HDR+14&&size<=HDR+1514) {
         n=size-HDR;
         for(U i=0;i<n;i++) BYTEWORD(i+1)=AT(B,RXBUF(id)+HDR+i);
         BYTEWORD(0)=n;
     }
-    SEEN++;
+    recycle(dev,id);
+    return n;
+}
+static U transmit(U dev,U n) {
+    for(U i=0;i<6;i++) AT(B,TXBUF+HDR+6+i)=AT(B,dev+256+i);
+    AT(W,TXQ+8)=n+HDR;
     REG(100)=REG(96);
-    netPost(RXQ,id);
-    REG(80)=0;
+    netPost(TXQ,0);
+    REG(80)=1;
     return n;
 }
 U virel_u64_1_netSend(U task) {
@@ -92,10 +111,5 @@ U virel_u64_1_netSend(U task) {
         if(b>255) return 0;
         AT(B,TXBUF+HDR+i)=b;
     }
-    for(U i=0;i<6;i++) AT(B,TXBUF+HDR+6+i)=AT(B,dev+256+i);
-    AT(W,TXQ+8)=n+HDR;
-    REG(100)=REG(96);
-    netPost(TXQ,0);
-    REG(80)=1;
-    return n;
+    return transmit(dev,n);
 }

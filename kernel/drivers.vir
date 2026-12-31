@@ -29,8 +29,13 @@ class WallClock extends Driver {
 class Devices {
     private network=null(Policy)
     func attachNetwork(policy) { this.network=policy }
+    func pump() {
+        if this.network.exists() { return native.udpPoll()==1 }
+        return false
+    }
     func frame(actor,task,op) {
         if not this.network.exists() { return 0 }
+        if op>=21 and op<=23 and this.network.allows(actor,2) { return native.datagram(task,op) }
         if op==19 and this.network.allows(actor,1) { return native.netReceive(task) }
         if op==20 and this.network.allows(actor,2) { return native.netSend(task) }
         return 0

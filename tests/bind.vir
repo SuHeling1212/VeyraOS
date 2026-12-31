@@ -1,0 +1,13 @@
+for (i=1;i<=3;i++) { assert(CPU.invoke(62000+i)==1) }
+io.println(4)
+CPU.invoke(3)
+Shared.store(512,4242)
+assert(CPU.invoke(21)==0)
+io.println(5)
+CPU.invoke(3)
+assert(CPU.invoke(21)==1)
+assert(CPU.invoke(22)==0)
+assert(CPU.invoke(23)==0)
+assert(CPU.invoke(24)==1)
+assert(CPU.invoke(24)==0)
+assert(CPU.invoke(21)==1)

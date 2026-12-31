@@ -268,6 +268,7 @@ class Jobs {
                 this.forget(t)
             }
         }
+        native.udpClose(j.context)
         j.releasePages()
         assert(native.taskRelease(j.context)==1)
         assert(registry.retire(registry.root(),j))
@@ -296,7 +297,8 @@ class Jobs {
             }
             t.answer(result)
         }
-        else if (op==19 or op==20) and t.job.frameReady() { t.answer(devices.frame(t.job,t.job.context,op)) }
+        else if op==24 { t.answer(native.udpClose(t.job.context)) }
+        else if op>=19 and op<=23 and t.job.frameReady() { t.answer(devices.frame(t.job,t.job.context,op)) }
         else if op>=100 and op<110 { this.launchChild(t,op-100,registry,screen) }
         else if op>=110 and op<120 { this.waitChild(t,op-110) }
         else if op>=65536 { this.join(t,op-65536) }
@@ -324,6 +326,7 @@ class Jobs {
     }
     func tick(registry,devices,console,screen,space,idle) {
         delay=10
+        if devices.pump() { delay=1 }
         if space.exists() and space.poll() { delay=1 }
         batch=array.empty(Thread)
         width=native.schedulerWidth()
