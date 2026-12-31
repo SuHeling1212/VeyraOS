@@ -149,6 +149,7 @@ U virel_u64_2_loadApp(U handle,U index) {
     for(U i=0;i<BLOCK;i+=32) __asm__ volatile("dc cvau,%0"::"r"(dest+i):"memory");
     __asm__ volatile("dsb sy":::"memory");
     install(slot,dest);
+    WORD(CONTEXT(slot)+864)=length;
     return 1;
 }
 

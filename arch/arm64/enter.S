@@ -101,6 +101,7 @@ virel_i64_2_resume:
     adr x6,.Lvectors
     msr vbar_el1,x6
     mrs x6,ttbr0_el1
+    ldr x2,[x4,#856] // translation table chosen by EL1
     orr x2,x2,#3
     str x2,[x6,#16]
     invalidate
@@ -170,10 +171,16 @@ virel_i64_2_resume:
     b.eq .Lyield
     cmp x2,#3
     b.eq .Lrequest
+    cmp x2,#5
+    b.eq .Lthread
     cmp x2,#4
     b.ne .Lfault
     str x2,[x30,#304]
     mov x0,#6
+    b .Lreport
+.Lthread:
+    str x2,[x30,#304]
+    mov x0,#7
     b .Lreport
 .Lrequest:
     mov x0,#5

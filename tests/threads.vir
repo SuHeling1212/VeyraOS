@@ -1,0 +1,23 @@
+tid=CPU.invoke(6)
+if tid==0 {
+    assert(CPU.invoke(62001)==1)
+    children=[]
+    for (i=0;i<9;i++) {
+        child=CPU.invoke(5)
+        assert(child>0)
+        children=array.append(children,child)
+    }
+    assert(CPU.invoke(5)==0)
+    Shared.store(513,1)
+    for handle in children {
+        assert(CPU.invoke(65536+handle)==1)
+        assert(CPU.invoke(65536+handle)==0)
+    }
+    assert(Shared.load(512)==900)
+    assert(CPU.invoke(63001)==1)
+    io.println(900)
+} else {
+    assert(CPU.invoke(65536+tid)==0)
+    while Shared.load(513)==0 { CPU.yield() }
+    for (n=0;n<100;n++) { Shared.fetchAdd(512,1) }
+}

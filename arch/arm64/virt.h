@@ -100,6 +100,7 @@ U virel_u64_0_taskCreate(void) {
         }
         WORD(SLOT(s)+72)=(SLOT(s)+4096)|3;
         install(s,WORD(ctx+312));
+        WORD(ctx+856)=SLOT(s);
         WORD(ctx+248)=0x805fffd0;
         WORD(ctx+256)=0x80000000;
         WORD(ctx+264)=0x340;
@@ -109,9 +110,61 @@ U virel_u64_0_taskCreate(void) {
     }
     return 0;
 }
+// Managed workers run the same immutable image with private runtime storage.
+// Both kinds of threads reference the leader's live shared page table.
+U virel_u64_1_workerCreate(U leader) {
+    U root=taskSlot(leader);
+    if(!root || !WORD(CONTEXT(root)+864)) return 0;
+    U handle=virel_u64_0_taskCreate();
+    U s=taskSlot(handle);
+    if(!s) return 0;
+    WORD(SLOT(s))=WORD(SLOT(root));
+    WORD(SLOT(s)+72)=WORD(SLOT(root)+72);
+    WORD(CONTEXT(s)+872)=root;
+    invalidate();
+    return handle;
+}
+// SVC 5: x0 is an aligned offset into the loaded image, x1 is the argument.
+// Each native thread shares the leader's full user table. A separate 2 MiB
+// slot maps a 1 MiB stack with the lower half left as an unmapped guard.
+U virel_u64_2_threadCreate(U leader,U caller) {
+    U root=taskSlot(leader),from=taskSlot(caller);
+    if(!root||!from||WORD(CONTEXT(from)+304)!=5 ||
+       WORD(CONTEXT(from)+856)!=SLOT(root)) return 0;
+    U off=WORD(CONTEXT(from));
+    if((off&3)||off>=WORD(CONTEXT(root)+864)||SERIAL>=0x7ffffffffffffffcUL) return 0;
+    U s=2;
+    while(s<LIMIT && WORD(CONTEXT(s)+296)) s++;
+    if(s==LIMIT) return 0;
+    U i=0;
+    while(i<83 && WORD(0x48040000UL+i*8)) i++;
+    if(i==83) return 0;
+    WORD(0x48040000UL+i*8)=s;
+    U ram=POOL+i*BLOCK,stack=SLOT(s)+12288,ctx=CONTEXT(s);
+    clearWords(SLOT(s),16384);
+    clearWords(ram,BLOCK);
+    for(U j=256;j<512;j++) WORD(stack+j*8)=(ram+j*4096)|0x747UL|(3UL<<53);
+    WORD(SLOT(root)+8*(10+s))=stack|3;
+    invalidate();
+    WORD(ctx)=WORD(CONTEXT(from)+8);
+    WORD(ctx+248)=0x80000000UL+(11+s)*BLOCK;
+    WORD(ctx+256)=0x80000000UL+off;
+    WORD(ctx+264)=0x340;
+    WORD(ctx+856)=SLOT(root);
+    WORD(ctx+872)=root;
+    SERIAL+=2;
+    WORD(ctx+296)=SERIAL/2;
+    return SERIAL/2;
+}
 U virel_u64_1_taskRelease(U handle) {
     U slot=taskSlot(handle);
     if(!slot) return 0;
+    for(U i=2;i<LIMIT;i++) if(WORD(CONTEXT(i)+872)==slot) return 0;
+    U root=WORD(CONTEXT(slot)+872);
+    if(root && WORD(CONTEXT(slot)+856)==SLOT(root)) {
+        WORD(SLOT(root)+8*(10+slot))=0;
+        invalidate();
+    }
     clearWords(SLOT(slot),16384);
     invalidate();
     for(U i=0;i<83;i++) if(WORD(0x48040000UL+i*8)==slot) WORD(0x48040000UL+i*8)=0;

@@ -221,10 +221,7 @@ while true {
                 else if command==107 { jobs.finish(job,registry,screen,Persistent); io.println("killed") }
                 else if command==104 { job.quantum=125000; io.println("high") }
                 else if command==108 { job.quantum=62500; io.println("normal") }
-                else if job.paused { io.println("paused") }
-                else if job.waiting { io.println("waiting") }
-                else if job.wake>native.clockMillis() { io.println("sleeping") }
-                else { io.println("running") }
+                else { io.println(jobs.status(job)) }
             } else if command==0 and (byte==33 or byte==109 or byte==117 or byte==99 or byte==100 or byte==105 or byte==112 or byte==114 or byte==107 or byte==104 or byte==108 or byte==115) {
                 command=byte
                 pending=true

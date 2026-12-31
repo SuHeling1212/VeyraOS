@@ -9,8 +9,6 @@ class Job extends Resource {
     slot=0
     installation=0
     paused=false
-    waiting=false
-    wake=0
     quantum=62500
     state=null(Resource)
     inbox=[]
@@ -66,27 +64,13 @@ class Job extends Resource {
         this.inbox=array.append(this.inbox,value)
         return true
     }
-    func runnable() {
-        if this.paused { return false }
-        if this.waiting {
-            if #this.inbox==0 { return false }
-            assert(native.reply(this.context,this.inbox[0])==1)
-            this.inbox=array.remove(this.inbox,0)
-            this.waiting=false
-        }
-        return this.wake==0 or native.clockMillis()>=this.wake
-    }
     func invoke(op,registry,space) {
-        if op==3 { this.waiting=true; return }
         reply=0
         if op==4 and this.state.exists() and space.exists() {
             try { space.sync(); reply=1 } catch err { reply=0 }
         } else if op>=62000 and op<=64256 { reply=this.memoryOp(op) }
         else if op>=256 and op<=511 {
             if this.destination.exists() and this.destination.enqueue(op-256) { reply=1 }
-        } else if op>=1000 and op<=61000 {
-            this.wake=native.clockMillis()+op-1000
-            reply=1
         } else if space.exists() and this.installation!=0 and (op==1 or op==2) {
             if not this.state.exists() {
                 key="App"+string(this.slot)+"_"+string(this.installation)
@@ -96,10 +80,39 @@ class Job extends Resource {
             }
             reply=dispatchObject(registry,this,registry.id(this.state),op)
         }
-        assert(native.reply(this.context,reply)==1)
+        return reply
+    }
+}
+
+// The process is the security principal. A Thread owns only execution state.
+// A completed child retains a small join record, never its CPU slot or stack.
+class Thread {
+    job=null(Job)
+    context=0
+    parent=0
+    waiting=false
+    joining=0
+    wake=0
+    result=0
+    init(job,context,parent) {
+        this.job=job
+        this.context=context
+        this.parent=parent
+    }
+    func answer(value) { assert(native.reply(this.context,value)==1) }
+    func runnable() {
+        if this.result!=0 or this.job.paused or this.joining!=0 { return false }
+        if this.waiting {
+            if #this.job.inbox==0 { return false }
+            this.answer(this.job.inbox[0])
+            this.job.inbox=array.remove(this.job.inbox,0)
+            this.waiting=false
+        }
+        return this.wake==0 or native.clockMillis()>=this.wake
     }
 }
 class Jobs {
+    private threads=array.empty(Thread)
     private active=array.empty(Job)
     private cursor=0
     func find(slot) {
@@ -118,12 +131,79 @@ class Jobs {
         registry.adopt(j)
         assert(registry.policy(screen).set(registry.root(),j,2))
         this.active=array.append(this.active,j)
+        this.threads=array.append(this.threads,new Thread(j,ctx,0))
         return true
     }
-    func finish(j,registry,screen,space) {
-        pos=array.indexOf(this.active,j)
-        this.active=array.remove(this.active,pos)
+    func status(j) {
+        if j.paused { return "paused" }
+        sleeping=false
+        for t in this.threads {
+            if t.job==j and t.result==0 and not t.waiting and t.joining==0 {
+                if t.wake<=native.clockMillis() { return "running" }
+                sleeping=true
+            }
+        }
+        if sleeping { return "sleeping" }
+        return "waiting"
+    }
+    private func forget(t) {
+        pos=array.indexOf(this.threads,t)
+        this.threads=array.remove(this.threads,pos)
         if pos<this.cursor { this.cursor-- }
+        t.destroy()
+    }
+    private func spawn(t,raw) {
+        total=0
+        for item in this.threads {
+            if item.job==t.job { total++ }
+        }
+        if total>=10 { t.answer(0); return }
+        handle=0
+        if raw { handle=native.threadCreate(t.job.context,t.context) }
+        else { handle=native.workerCreate(t.job.context) }
+        if handle!=0 {
+            this.threads=array.append(this.threads,new Thread(t.job,handle,t.context))
+        }
+        t.answer(handle)
+    }
+    private func join(t,id) {
+        for child in this.threads {
+            if child.job==t.job and child.context==id and child.parent==t.context {
+                if child.result==0 { t.joining=id }
+                else { t.answer(child.result); this.forget(child) }
+                return
+            }
+        }
+        t.answer(0)
+    }
+    private func exited(t,event) {
+        assert(native.taskRelease(t.context)==1)
+        t.result=1
+        if event!=0 { t.result=2 }
+        consumed=false
+        for item in this.threads {
+            if item.job==t.job {
+                if item.parent==t.context { item.parent=t.job.context }
+                if item.joining==t.context {
+                    item.joining=0
+                    item.answer(t.result)
+                    consumed=true
+                }
+            }
+        }
+        if consumed { this.forget(t) }
+    }
+    func finish(j,registry,screen,space) {
+        this.active=array.remove(this.active,array.indexOf(this.active,j))
+        i=#this.threads
+        while i>0 {
+            i--
+            t=this.threads[i]
+            if t.job==j {
+                if t.context!=j.context and t.result==0 { assert(native.taskRelease(t.context)==1) }
+                this.forget(t)
+            }
+        }
         j.releasePages()
         assert(native.taskRelease(j.context)==1)
         assert(registry.retire(registry.root(),j))
@@ -131,29 +211,46 @@ class Jobs {
             try { space.sync() } catch err { io.println("checkpoint failed") }
         }
     }
-    private func complete(j,event,registry,devices,console,screen,space) {
-        if event==1 or event==2 { return }
-        if event==4 and devices.write(console,j,native.eventValue(j.context)) { return }
+    private func syscall(t,registry,space) {
+        op=native.eventValue(t.context)
+        if op==3 { t.waiting=true }
+        else if op==5 { this.spawn(t,false) }
+        else if op==6 {
+            if t.parent==0 { t.answer(0) }
+            else { t.answer(t.context) }
+        } else if op>=65536 { this.join(t,op-65536) }
+        else if op>=1000 and op<=61000 {
+            t.wake=native.clockMillis()+op-1000
+            t.answer(1)
+        } else { t.answer(t.job.invoke(op,registry,space)) }
+    }
+    private func complete(t,event,registry,devices,console,screen,space) {
+        // A leader that finished earlier in this batch retired its siblings.
+        if not t.exists() or event==1 or event==2 { return }
+        j=t.job
+        if event==4 and devices.write(console,j,native.eventValue(t.context)) { return }
+        if event==7 { this.spawn(t,true); return }
         if event==6 {
-            try { j.invoke(native.eventValue(j.context),registry,space); return }
+            try { this.syscall(t,registry,space); return }
             catch err { io.println("app service error") }
         }
+        if t.parent!=0 { this.exited(t,event); return }
         this.finish(j,registry,screen,space)
         if event==0 { io.println("app exited") }
         else { io.println("app rejected") }
     }
     func tick(registry,devices,console,screen,space,idle) {
         delay=10
-        batch=array.empty(Job)
+        batch=array.empty(Thread)
         width=native.schedulerWidth()
-        for (attempt=0;attempt<#this.active;attempt++) {
-            if this.cursor>=#this.active { this.cursor=0 }
-            j=this.active[this.cursor]
+        for (attempt=0;attempt<#this.threads;attempt++) {
+            if this.cursor>=#this.threads { this.cursor=0 }
+            j=this.threads[this.cursor]
             this.cursor++
             if j.runnable() {
                 batch=array.append(batch,j)
                 if #batch==width { break }
-            } else if not j.paused and j.wake!=0 {
+            } else if not j.job.paused and j.wake!=0 {
                 left=j.wake-native.clockMillis()
                 if left<delay { delay=left }
             }
@@ -166,9 +263,9 @@ class Jobs {
         // object call may run while a secondary still owns a user context.
         results=array.fill(#batch,0)
         for (i=1;i<#batch;i++) {
-            assert(native.dispatchCore(i,batch[i].context,batch[i].quantum)==1)
+            assert(native.dispatchCore(i,batch[i].context,batch[i].job.quantum)==1)
         }
-        results[0]=native.resume(batch[0].context,batch[0].quantum)
+        results[0]=native.resume(batch[0].context,batch[0].job.quantum)
         for (k=1;k<#batch;k++) { results[k]=native.joinCore(k) }
         for (n=0;n<#batch;n++) {
             this.complete(batch[n],results[n],registry,devices,console,screen,space)
