@@ -1,4 +1,4 @@
-// EL1 only. Virel virt ABI, 320 MiB with one scheduler core.
+// EL1 only. Virel virt ABI, 320 MiB with centralized scheduling.
 #define TABLES 0x45000000UL
 #define POOL 0x48200000UL
 #define LIMIT 12
@@ -13,8 +13,19 @@ U virel_u64_0_boardInit(void) {
     WORD(TABLES+4096+80*8)=0x0a000401UL|(3UL<<53);
     for(U i=64;i<160;i++)
         WORD(TABLES+8192+i*8)=(0x40000000UL+i*BLOCK)|0x705UL|(3UL<<53);
+    U gic=WORD(TABLES+4096+64*8)&0x0000fffffffff000UL;
+    for(U i=1;i<4;i++) {
+        U rd=0x080a0000UL+i*0x20000UL;
+        for(U p=rd;p<=rd+65536;p+=65536)
+            WORD(gic+((p>>12)&511)*8)=p|0x403UL|(3UL<<53);
+    }
     invalidate();
     for(U i=0;i<BLOCK;i+=8) WORD(0x48000000UL+i)=0;
+    for(U i=1;i<4;i++) {
+        U root=0x48070000UL+i*4096;
+        WORD(root)=WORD(TABLES);
+        WORD(root+8)=WORD(TABLES+8);
+    }
     return 1;
 }
 static U taskSlot(U handle) {
@@ -33,7 +44,7 @@ static void install(U slot,U page) {
 }
 
 // The context layout is shared with the EL1 exception trampoline.
-// Scheduler calls these with no active user page table on the single core.
+// Scheduler calls these with all user contexts stopped.
 #define CONTEXT(s) (SLOT(s)+8192)
 #define SERIAL WORD(0x48030000UL)
 #define FRAME_ID(i) WORD(0x48050000UL+8*(i))
@@ -176,4 +187,24 @@ U virel_u64_3_frameRevoke(U task,U n,U id) {
         if(FRAME_ID(i)==id && GRANT(s,n)==descriptor(i))
             return virel_u64_2_frameUnmap(task,n);
     return 0;
+}
+
+// CPU0 issues each handle at most once per batch. State 3 owns the
+// selected context until the issuing CPU observes state 1 again.
+U virel_u64_3_dispatchCore(U i,U task,U ticks) {
+    if(!i||i>3||coreState(i)!=1||!taskSlot(task)) return 0;
+    WORD(CORE(i)+16)=task;
+    WORD(CORE(i)+24)=ticks;
+    __asm__ volatile("stlr %0,[%1]; dsb ish; sev"::"r"(3UL),"r"(CORE(i)):"memory");
+    return 1;
+}
+U virel_i64_1_joinCore(U i) {
+    if(!i||i>3) return -1;
+    while(coreState(i)==3) __asm__ volatile("wfe":::"memory");
+    return WORD(CORE(i)+32);
+}
+U virel_u64_0_schedulerWidth(void) {
+    U i=1;
+    while(i<4 && coreState(i)==1) i++;
+    return i;
 }

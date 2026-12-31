@@ -7,3 +7,23 @@ for (turn=0;turn<20;turn++) {
 for (secondary=1;secondary<=3;secondary++) {
     assert(native.coreBlocks(secondary)>0)
 }
+// Three independent EL0 spin loops, interrupted by each CPU's private timer.
+runningContexts=array.fill(4,0)
+runningFrames=array.fill(4,0)
+for (lane=1;lane<=3;lane++) {
+    runningContexts[lane]=native.taskCreate()
+    runningFrames[lane]=native.frameAlloc()
+    assert(native.frameMap(runningContexts[lane],1,runningFrames[lane])==1)
+    assert(native.stageProbe(native.probePage(runningContexts[lane]))==1)
+}
+for (round=0;round<12;round++) {
+    for (cpu=1;cpu<=3;cpu++) {
+        assert(native.dispatchCore(cpu,runningContexts[1+(cpu+round)%3],62500)==1)
+    }
+    for (idx=1;idx<=3;idx++) { assert(native.joinCore(idx)==1) }
+}
+for (cleanup=1;cleanup<=3;cleanup++) {
+    assert(native.frameFree(runningFrames[cleanup])==1)
+    assert(native.resume(runningContexts[cleanup],10000000)==3)
+    assert(native.taskRelease(runningContexts[cleanup])==1)
+}

@@ -54,6 +54,7 @@
 .global virel_i64_2_resume
 .type virel_i64_2_resume,%function
 virel_i64_2_resume:
+.Lresume:
     cmp x0,#0
     b.le .Lbad
     cbz x1,.Lbad
@@ -99,10 +100,13 @@ virel_i64_2_resume:
     stp x4,x6,[sp,#96]
     adr x6,.Lvectors
     msr vbar_el1,x6
-    mov x6,#0x45000000
+    mrs x6,ttbr0_el1
     orr x2,x2,#3
     str x2,[x6,#16]
     invalidate
+    ic iallu
+    dsb ish
+    isb
     mov x30,x4
     ldr x5,[x30,#248]
     msr sp_el0,x5
@@ -191,7 +195,7 @@ virel_i64_2_resume:
     str x2,[x30,#288]
 .Lreport:
     str x1,[x30,#280]
-    mov x2,#0x45000000
+    mrs x2,ttbr0_el1
     str xzr,[x2,#16]
     invalidate
     ldr x2,[sp,#104]
@@ -234,8 +238,8 @@ virel_u64_1_stageProbe:
 .incbin "build/probe.bin"
 .Lend:
 
-// QEMU virt PSCI. Secondary cores share only EL1 work descriptors and
-// disjoint physical ranges. They never enter Virel or run EL0 contexts.
+// QEMU virt PSCI. Secondary cores receive EL1 work descriptors for
+// disjoint physical ranges or isolated EL0 contexts.
 .global virel_u64_2_startCore
 .type virel_u64_2_startCore,%function
 virel_u64_2_startCore:
@@ -245,7 +249,8 @@ virel_u64_2_startCore:
     mrs x4,mair_el1
     mrs x5,tcr_el1
     stp x4,x5,[x3,#16]
-    mrs x4,ttbr0_el1
+    mov x4,#0x48070000
+    add x4,x4,x1,lsl #12
     mrs x5,sctlr_el1
     stp x4,x5,[x3,#32]
     mrs x4,vbar_el1
@@ -274,12 +279,52 @@ virel_u64_2_startCore:
     isb
     msr sctlr_el1,x5
     isb
+    mrs x1,mpidr_el1
+    and x1,x1,#255
+    mov x2,#0x48080000
+    add x2,x2,x1,lsl #14
+    mov sp,x2
+    mov x2,#0x080a0000
+    add x2,x2,x1,lsl #17
+    str wzr,[x2,#20]
+1:  ldr w3,[x2,#20]
+    tbnz w3,#2,1b
+    add x2,x2,#16,lsl #12
+    mov w3,#0x08000000
+    str w3,[x2,#128]
+    mov w4,#0x80808080
+    str w4,[x2,#0x418]
+    str w3,[x2,#256]
+    dsb sy
+    mov x3,#1
+    msr icc_sre_el1,x3
+    isb
+    mov x4,#255
+    msr icc_pmr_el1,x4
+    msr icc_ctlr_el1,xzr
+    msr cntv_ctl_el0,xzr
+    msr icc_igrpen1_el1,x3
+    isb
+    str xzr,[x0,#40]
+    mov x19,x0
+    stlr x3,[x0]
+    b .Lnotify
+.LrunUser:
+    ldp x0,x1,[x19,#16]
+    bl .Lresume
+    str x0,[x19,#32]
+    ldr x1,[x19,#40]
+    add x1,x1,#1
+    str x1,[x19,#40]
+    mov x0,x19
     mov x1,#1
     stlr x1,[x0]
     b .Lnotify
 .LwaitWork:
     wfe
     ldar x1,[x0]
+    cmp x1,#3
+    b.eq .LrunUser
     cmp x1,#2
     b.ne .LwaitWork
     ldr x2,[x0,#8]
