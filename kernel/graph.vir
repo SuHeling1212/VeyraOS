@@ -201,11 +201,11 @@ class Graph {
             this.mountPath(name,this.ref(slot))
         }
     }
-    func recordAt(prefix,index) {
+    func recordAt(prefix,index,includeDocuments) {
         for path in this.roots {
             if string.indexOf(path,prefix)==0 {
                 item=this.entry(path)
-                if item.exists() and item.type()=="AppRecord" {
+                if item.exists() and (item.type()=="AppRecord" or (includeDocuments and item.type()=="Document")) {
                     if index==0 { return item.name() }
                     index--
                 }
@@ -233,7 +233,7 @@ class Graph {
         return true
     }
     func removeRecord(path,target) {
-        if target.type()!="AppRecord" or this.entry(path)!=target { return false }
+        if (target.type()!="AppRecord" and target.type()!="Document") or this.entry(path)!=target { return false }
         oldSlot=this.roots[path]
         if not this.unlink(path) { return false }
         try { this.checkpoint() } catch failure {

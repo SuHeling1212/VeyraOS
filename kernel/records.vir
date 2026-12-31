@@ -1,3 +1,4 @@
+import "inspection.vir"
 import "schema.vir"
 import "objects.vir"
 import "graph.vir"
@@ -43,33 +44,45 @@ func returnText(context,text,limit) {
 
 // A selection belongs to one thread. The live name must still match it.
 class Selection {
+    private writable=false
     private key=""
     private target=null(Resource)
     func invoke(op,actor,context,prefix,registry,space) {
-        if op==27 {
+        if op==27 or op==83 {
             pos=native.messageRead(context,0)
             if pos>511 { return 0 }
-            label=space.recordAt("Applications."+prefix+".",pos)
+            label=space.recordAt("Applications."+prefix+".",pos,op==83)
             if #label==0 { return 0 }
             return returnText(context,label,511)
         }
-        if op==12 or op==13 {
+        if op==12 or op==13 or (op>=80 and op<=82) {
+            this.writable=false
             this.target=null(Resource)
             this.key=""
             name=messageText(context,511)
             if #name==0 or #name>64 or string.contains(name,".") { return 0 }
             path="Applications."+prefix+"."+name
-            if op==12 {
+            if op==12 or op==80 {
                 if space.has(path) { return 0 }
-                item=new AppRecord(name)
+                item=null(Resource)
+                if op==80 { item=new Document(name) }
+                else { item=new AppRecord(name) }
                 try { this.target=space.publish(path,item) }
                 catch err { registry.retire(registry.root(),item); return 0 }
             } else { this.target=space.entry(path) }
-            if not this.target.exists() or this.target.type()!="AppRecord" { this.target=null(Resource); return 0 }
-            if not registry.policy(this.target).set(registry.root(),actor,2) {
+            if not this.target.exists() { return 0 }
+            if this.target.type()!="AppRecord" and (op==13 or this.target.type()!="Document") {
                 this.target=null(Resource)
                 return 0
             }
+            level=2
+            if op==82 { level=1 }
+            policy=registry.policy(this.target)
+            if not policy.allows(actor,level) and not policy.set(registry.root(),actor,level) {
+                this.target=null(Resource)
+                return 0
+            }
+            this.writable=level==2
             this.key=path
             return this.target.identity()
         }
@@ -79,7 +92,14 @@ class Selection {
         if op==74 { return returnText(context,this.target.text(),4095) }
         if op==14 { return returnText(context,this.target.text(),511) }
         if op==17 { return this.target.count()+1 }
-        if not rights.allows(actor,2) { return 0 }
+        canWrite=this.writable and rights.allows(actor,2)
+        if op==84 { return returnText(context,this.target.type(),511) }
+        if op==85 { return returnText(context,describeField(this.target,native.messageRead(context,0)),511) }
+        if op==86 { return returnText(context,readField(this.target,messageText(context,511)),511) }
+        if op==88 { return returnText(context,callMethod(this.target,messageText(context,511),canWrite),511) }
+        if op==89 { return returnText(context,describeMethod(native.messageRead(context,0)),511) }
+        if not canWrite { return 0 }
+        if op==87 { return writeField(this.target,messageText(context,511)) }
         if op==75 { this.target.edit(messageText(context,4095)); return 1 }
         if op==15 { this.target.edit(messageText(context,511)); return 1 }
         if op==18 { return this.target.bump()+1 }

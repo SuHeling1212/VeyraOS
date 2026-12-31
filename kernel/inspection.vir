@@ -1,0 +1,74 @@
+import "schema.vir"
+
+// Public scalar fields only. Never pass an unchecked EL0 name to reflection.
+func describeField(obj,index) {
+    if index==0 { return "text:string" }
+    names=obj.reflectFields()
+    kinds=obj.reflectTypes()
+    if index<1 or index>#names { throw "no field" }
+    return names[index-1]+":"+kinds[index-1]
+}
+func fieldKind(obj,name) {
+    names=obj.reflectFields()
+    kinds=obj.reflectTypes()
+    for (i=0;i<#names;i++) {
+        if names[i]==name { return kinds[i] }
+    }
+    throw "no field"
+}
+func readField(obj,name) {
+    if name=="text" { return obj.text() }
+    kind=fieldKind(obj,name)
+    if kind=="string" { return obj.reflectGet(name,"") }
+    if kind=="number" { return string(obj.reflectGet(name,0)) }
+    if kind=="boolean" {
+        if obj.reflectGet(name,false) { return "true" }
+        return "false"
+    }
+    throw "unsupported field"
+}
+// Parse bounded signed decimal input without a machine-width conversion.
+func fieldInteger(value) {
+    bytes=string.encode(value)
+    if #bytes==0 { throw "missing integer" }
+    start=0
+    if bytes[0]==45 { start=1 }
+    if start==#bytes { throw "missing digits" }
+    result=0
+    for (i=start;i<#bytes;i++) {
+        if bytes[i]<48 or bytes[i]>57 { throw "invalid digit" }
+        result=result*10+(bytes[i]-48)
+    }
+    if start==1 { return 0-result }
+    return result
+}
+func writeField(obj,request) {
+    pos=string.indexOf(request,"=")
+    if pos<1 { return 0 }
+    name=string.slice(request,0,pos)
+    value=string.slice(request,pos+1,#request)
+    if name=="text" { obj.edit(value); return 1 }
+    kind=fieldKind(obj,name)
+    ok=false
+    if kind=="string" { ok=obj.reflectSet(name,value) }
+    else if kind=="number" { ok=obj.reflectSet(name,fieldInteger(value)) }
+    else if kind=="boolean" {
+        if value!="true" and value!="false" { return 0 }
+        ok=obj.reflectSet(name,value=="true")
+    }
+    if not ok { return 0 }
+    obj.changed()
+    return 1
+}
+func describeMethod(index) {
+    if index==0 { return "public name" }
+    if index==1 { return "public count" }
+    if index==2 { return "bump" }
+    throw "no method"
+}
+func callMethod(obj,method,writable) {
+    if method=="name" { return obj.name() }
+    if method=="count" { return string(obj.count()) }
+    if writable and method=="bump" { return string(obj.bump()) }
+    throw "method denied"
+}

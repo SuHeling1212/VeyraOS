@@ -346,7 +346,7 @@ class Jobs {
             }
             t.answer(written)
         }
-        else if (op>=12 and op<=18) or op==27 or op==74 or op==75 {
+        else if (op>=12 and op<=18) or op==27 or (op>=80 and op<=89) or op==74 or op==75 {
             result=0
             if space.exists() and t.job.installation!=0 and t.job.recordReady(op) {
                 prefix="I"+string(t.job.slot)+"_"+string(t.job.installation)
