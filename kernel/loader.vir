@@ -130,7 +130,9 @@ class Jobs {
             try { space.sync() } catch err { io.println("checkpoint failed") }
         }
     }
-    func tick(registry,devices,console,screen,space) {
+    func tick(registry,devices,console,screen,space,idle) {
+        // No work: sleep until a UART IRQ or the earliest wakeup (10 ms cap).
+        delay=10
         for (attempt=0;attempt<#this.active;attempt++) {
             if this.cursor>=#this.active { this.cursor=0 }
             j=this.active[this.cursor]
@@ -148,6 +150,11 @@ class Jobs {
                 else { io.println("app rejected") }
                 return
             }
+            if not j.paused and j.wake!=0 {
+                left=j.wake-native.clockMillis()
+                if left<delay { delay=left }
+            }
         }
+        if idle and delay>0 { Timer.waitDevice(delay*62500) }
     }
 }

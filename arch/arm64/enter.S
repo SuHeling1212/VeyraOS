@@ -26,6 +26,31 @@
     isb
 .endm
 
+// Save the full AdvSIMD bank including the upper halves and user TLS.
+// EL1 stack offsets 128..663 and EL0 context offsets 320..855.
+.macro store_ext base, offset
+.irp r,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    str q\r,[\base,#(\offset+16*\r)]
+.endr
+    mrs x7,fpcr
+    mrs x8,fpsr
+    mrs x9,tpidr_el0
+    str x7,[\base,#(\offset+512)]
+    str x8,[\base,#(\offset+520)]
+    str x9,[\base,#(\offset+528)]
+.endm
+.macro load_ext base, offset
+    ldr x7,[\base,#(\offset+512)]
+    ldr x8,[\base,#(\offset+520)]
+    ldr x9,[\base,#(\offset+528)]
+    msr fpcr,x7
+    msr fpsr,x8
+    msr tpidr_el0,x9
+.irp r,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    ldr q\r,[\base,#(\offset+16*\r)]
+.endr
+.endm
+
 .global virel_i64_2_resume
 .type virel_i64_2_resume,%function
 virel_i64_2_resume:
@@ -52,8 +77,18 @@ virel_i64_2_resume:
     cbnz x5,.Lbad
     ldr x5,[x4,#304]
     cbnz x5,.Lbad
+    mrs x7,daif
     msr daifset,#15
-    sub sp,sp,#128
+    sub sp,sp,#672
+    str x7,[sp,#120]
+    mrs x7,cpacr_el1
+    str x7,[sp,#664]
+    orr x7,x7,#(3<<20)
+    msr cpacr_el1,x7
+    isb
+    store_ext sp,128
+    load_ext x4,320
+    clrex
     stp x19,x20,[sp]
     stp x21,x22,[sp,#16]
     stp x23,x24,[sp,#32]
@@ -94,6 +129,12 @@ virel_i64_2_resume:
     mrs x2,elr_el1
     mrs x3,spsr_el1
     stp x2,x3,[x30,#256]
+    clrex
+    store_ext x30,320
+    load_ext sp,128
+    ldr x7,[sp,#664]
+    msr cpacr_el1,x7
+    isb
 .endm
 .Lirq:
     save
@@ -161,9 +202,11 @@ virel_i64_2_resume:
     ldp x25,x26,[sp,#48]
     ldp x27,x28,[sp,#64]
     ldp x29,x30,[sp,#80]
-    add sp,sp,#128
+    ldr x2,[sp,#120]
+    add sp,sp,#672
     msr elr_el1,x30
-    mov x2,#0x3c5
+    orr x2,x2,#1
+    orr x2,x2,#4
     msr spsr_el1,x2
     eret
 .size virel_i64_2_resume,.-virel_i64_2_resume

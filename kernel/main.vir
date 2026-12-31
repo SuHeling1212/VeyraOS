@@ -227,5 +227,5 @@ while true {
         } else if byte==29 { pending=true; command=0 }
         else { assert(devices.write(console,root,byte)) }
     }
-    jobs.tick(registry,devices,console,screen,Persistent)
+    jobs.tick(registry,devices,console,screen,Persistent,byte<0)
 }
