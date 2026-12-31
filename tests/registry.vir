@@ -1,0 +1,15 @@
+baseline=registry.size()
+for (iteration=0;iteration<512;iteration++) {
+    victim=registry.create("temporary")
+    survivor=registry.create("moved")
+    removedId=registry.id(victim)
+    keptId=registry.id(survivor)
+    assert(registry.policy(survivor).set(root,victim,1))
+    assert(registry.retire(root,victim))
+    assert(not registry.live(removedId))
+    assert(not registry.resolve(root,removedId,1).exists())
+    assert(registry.resolve(root,keptId,3)==survivor)
+    assert(registry.id(survivor)==keptId)
+    assert(registry.retire(root,survivor))
+    assert(registry.size()==baseline)
+}

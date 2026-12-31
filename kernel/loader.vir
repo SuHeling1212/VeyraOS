@@ -115,6 +115,7 @@ class Jobs {
             return false
         }
         j=new Job(slot,ctx)
+        registry.adopt(j)
         assert(registry.policy(screen).set(registry.root(),j,2))
         this.active=array.append(this.active,j)
         return true
@@ -123,11 +124,9 @@ class Jobs {
         pos=array.indexOf(this.active,j)
         this.active=array.remove(this.active,pos)
         if pos<this.cursor { this.cursor-- }
-        registry.policy(screen).detach(j,registry.root())
-        if j.state.exists() { registry.policy(j.state).detach(j,registry.root()) }
         j.releasePages()
         assert(native.taskRelease(j.context)==1)
-        j.destroy()
+        assert(registry.retire(registry.root(),j))
         if space.exists() {
             try { space.sync() } catch err { io.println("checkpoint failed") }
         }

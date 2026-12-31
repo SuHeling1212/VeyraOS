@@ -21,7 +21,7 @@ fi
 if test "${VEYRA_TEST_ARENA:-0}" = 1; then
     mkdir -p build/check
     cp kernel/*.vir build/check/
-    sed "/io.println(\"K2 page isolation\")/r tests/arena.vir" kernel/main.vir >build/check/main.vir
+    sed -e "/io.println(\"K2 page isolation\")/r tests/arena.vir" -e "/io.println(\"K3 object registry\")/r tests/registry.vir" kernel/main.vir >build/check/main.vir
     entry=build/check/main.vir
 fi
 if test "${VEYRA_TEST_SMP:-0}" = 1; then

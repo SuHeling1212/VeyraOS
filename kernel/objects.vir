@@ -84,9 +84,11 @@ class Policy {
     }
 }
 class Entry {
+    oid=0
     target=null(Resource)
     policy=null(Policy)
-    init(obj,owner) {
+    init(obj,owner,oid) {
+        this.oid=oid
         this.target=obj
         this.policy=new Policy(obj,owner)
     }
@@ -94,27 +96,28 @@ class Entry {
 // Only EL1 holds this registry. Never reuse an OID within a boot.
 class Registry {
     private entries=array.empty(Entry)
+    private positions={}
     private last=0
     private system=null(Resource)
     init() {
         this.system=new Resource("system")
-        this.entries=[new Entry(this.system,this.system)]
+        this.entries=[new Entry(this.system,this.system,1)]
+        this.positions["1"]=0
         this.last=1
     }
     func root() { return this.system }
     func create(name) { return this.adopt(new Resource(name)) }
     func adopt(obj) {
         if this.contains(obj) { return obj }
-        this.entries=array.append(this.entries,new Entry(obj,this.system))
         this.last++
+        this.positions[string(this.last)]=#this.entries
+        this.entries=array.append(this.entries,new Entry(obj,this.system,this.last))
         return obj
     }
     func id(obj) {
         if not obj.exists() { return 0 }
-        i=0
         for entry in this.entries {
-            i++
-            if entry.exists() and entry.target==obj { return i }
+            if entry.target==obj { return entry.oid }
         }
         return 0
     }
@@ -122,15 +125,19 @@ class Registry {
     func policy(obj) {
         oid=this.id(obj)
         assert(oid>0)
-        return this.entries[oid-1].policy
+        return this.entries[this.positions[string(oid)]].policy
     }
-    func live(oid) { return this.entries[oid-1].exists() and this.entries[oid-1].target.exists() }
+    func size() { return #this.entries }
+    func live(oid) {
+        key=string(oid)
+        return map.contains(this.positions,key) and this.entries[this.positions[key]].target.exists()
+    }
     func resolve(actor,oid,required) {
         missing=null(Resource)
         if oid<1 or oid>this.last or math.floor(oid)!=oid { return missing }
         if required!=1 and required!=2 and required!=3 { return missing }
-        entry=this.entries[oid-1]
-        if not entry.exists() { return missing }
+        if not this.live(oid) { return missing }
+        entry=this.entries[this.positions[string(oid)]]
         if not entry.policy.allows(actor,required) { return missing }
         return entry.target
     }
@@ -141,7 +148,16 @@ class Registry {
         for item in this.entries {
             if item.exists() { item.policy.detach(obj,this.system) }
         }
-        this.entries[oid-1]=null(Entry)
+        // Compact storage while keeping every surviving external ID unchanged.
+        atIndex=this.positions[string(oid)]
+        tail=#this.entries-1
+        if atIndex!=tail {
+            moved=this.entries[tail]
+            this.entries[atIndex]=moved
+            this.positions[string(moved.oid)]=atIndex
+        }
+        this.entries=array.remove(this.entries,tail)
+        this.positions=map.remove(this.positions,string(oid))
         obj.changed()
         obj.destroy()
         return true
