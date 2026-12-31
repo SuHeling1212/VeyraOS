@@ -20,6 +20,7 @@ class Job extends Resource {
     peer=null(Job)
     private pages=[]
     func messageReady() { return this.pages[1]!=0 }
+    func stagingReady() { return this.pages[1]!=0 and this.pages[2]!=0 }
     func frameReady() { return this.pages[1]!=0 and this.pages[2]!=0 and this.pages[3]!=0 }
     networkEpoch=1
     func closeEndpoint() {
@@ -325,6 +326,8 @@ class Jobs {
         }
         else if op==24 { t.answer(t.job.closeEndpoint()) }
         else if op>=19 and op<=23 and t.job.frameReady() { t.answer(devices.frame(t.job,t.job.context,op)) }
+        else if op>=30 and op<=63 { t.answer(native.resizeRegion(t.job.context,op)) }
+        else if (op==64 or op==65) and t.job.stagingReady() { t.answer(native.regionPage(t.job.context,op)) }
         else if op>=100 and op<110 { this.launchChild(t,op-100,registry,screen) }
         else if op>=110 and op<120 { this.waitChild(t,op-110) }
         else if op>=65536 { this.join(t,op-65536) }

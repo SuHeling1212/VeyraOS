@@ -110,6 +110,7 @@ U virel_u64_0_taskCreate(void) {
     }
     return 0;
 }
+#include "regions.h"
 // Managed workers run the same immutable image with private runtime storage.
 // Both kinds of threads reference the leader's live shared page table.
 U virel_u64_1_workerCreate(U leader) {
@@ -120,6 +121,7 @@ U virel_u64_1_workerCreate(U leader) {
     if(!s) return 0;
     WORD(SLOT(s))=WORD(SLOT(root));
     WORD(SLOT(s)+72)=WORD(SLOT(root)+72);
+    for(U n=0;n<32;n++) REGION(s,n)=REGION(root,n);
     WORD(CONTEXT(s)+872)=root;
     invalidate();
     return handle;
@@ -228,5 +230,18 @@ U virel_u64_3_messageWrite(U handle,U index,U value) {
     U addr=messagePage(handle,1);
     if(!addr||index>=512||value>(index?255:511)) return 0;
     WORD(addr+index*8)=value;
+    return 1;
+}
+
+// Copy one page between a process-owned staging page and its private region.
+// Sample the index once. A staged value is never used as a physical address.
+U virel_u64_2_regionPage(U handle,U op) {
+    U s=taskSlot(handle),control=messagePage(handle,1),buffer=messagePage(handle,2);
+    if(!s||!control||!buffer||(op!=64&&op!=65)) return 0;
+    U n=WORD(control);
+    if(n>=32*512 || !REGION(s,n/512)) return 0;
+    U addr=(REGION(s,n/512)&0x0000ffffffe00000UL)+(n%512)*4096;
+    U dst=op==64?buffer:addr,src=op==64?addr:buffer;
+    for(U off=0;off<4096;off+=8) WORD(dst+off)=WORD(src+off);
     return 1;
 }
