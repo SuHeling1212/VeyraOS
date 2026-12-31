@@ -8,17 +8,14 @@
 static void invalidate(void) {
     __asm__ volatile("dsb ishst; tlbi vmalle1; dsb ish; isb" ::: "memory");
 }
+#include "boot.h"
 U virel_u64_0_boardInit(void) {
+    kernelTables();
+    startInterrupts();
     // EL1-only MMIO and non-executable staging mappings.
     WORD(TABLES+4096+80*8)=0x0a000401UL|(3UL<<53);
     for(U i=64;i<160;i++)
         WORD(TABLES+8192+i*8)=(0x40000000UL+i*BLOCK)|0x705UL|(3UL<<53);
-    U gic=WORD(TABLES+4096+64*8)&0x0000fffffffff000UL;
-    for(U i=1;i<4;i++) {
-        U rd=0x080a0000UL+i*0x20000UL;
-        for(U p=rd;p<=rd+65536;p+=65536)
-            WORD(gic+((p>>12)&511)*8)=p|0x403UL|(3UL<<53);
-    }
     invalidate();
     for(U i=0;i<BLOCK;i+=8) WORD(0x48000000UL+i)=0;
     for(U i=1;i<4;i++) {

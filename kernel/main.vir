@@ -7,9 +7,9 @@ import "drivers.vir"
 import "scheduler.vir"
 import "objects.vir"
 import "memory.vir"
+assert(native.earlyInit()==1)
 assert(native.boardInit()==1)
-assert(CPU.level()==1)
-assert(CPU.id()==0)
+assert(native.primary()==1)
 io.println("K1 VeyraOS EL1")
 for (core=1;core<=3;core++) {
     if native.startCore(core,native.coreDescriptor(core))==0 { break }
@@ -56,9 +56,7 @@ assert(not out.allows(root,3))
 assert(out.transfer(bob,root))
 assert(not registry.retire(alice,screen))
 io.println("K4 object grants")
-before=Timer.interrupts()
-Timer.wait(62500)
-assert(Timer.interrupts()>before)
+assert(native.waitIRQ(62500,0)==27)
 io.println("K5 timer IRQ")
 mail=registry.create("mail")
 shared=new Channel(registry.policy(mail))

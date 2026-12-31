@@ -159,7 +159,7 @@ class Jobs {
             }
         }
         if #batch==0 {
-            if idle and delay>0 { Timer.waitDevice(delay*62500) }
+            if idle and delay>0 { native.waitIRQ(delay*62500,1) }
             return
         }
         // All bookkeeping stays on the primary. No unmap, destruction or
