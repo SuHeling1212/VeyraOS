@@ -18,6 +18,12 @@ if not Persistent.has("Home") {
     assert(registry.policy(sub).transfer(root,sub))
     memo=new Document("memo") at Persistent.Work.Notes.First
     memo.title="多级路径"
+    // A retiring owner may previously have given the system read access.
+    // Keeping that grant would make the restored owner its own grantee.
+    temporaryOwner=registry.create("temporary owner")
+    assert(registry.policy(memo).transfer(root,temporaryOwner))
+    assert(registry.policy(memo).set(temporaryOwner,root,1))
+    assert(registry.retire(root,temporaryOwner))
     Persistent.publish("Work.Notes.Second",home)
     Persistent.publish("Temp.Dir.Leaf",memo)
     assert(Persistent.unlink("Temp.Dir.Leaf"))
@@ -34,6 +40,10 @@ if not Persistent.has("Home") {
 current=tree.lookup(root,"Persistent.Home")
 assert(tree.lookup(root,"Persistent.Work.Notes.Second")==current)
 assert(tree.lookup(root,"Persistent.Work.Notes.First").reflectGet("title","")=="多级路径")
+recoveredMemo=tree.lookup(root,"Persistent.Work.Notes.First")
+assert(registry.policy(recoveredMemo).holder()==root)
+assert(#registry.policy(recoveredMemo).accessList()==0)
+assert(array.contains(current.related(),current.child(0)))
 assert(not tree.lookup(alice,"Persistent.Work.Notes.First").exists())
 assert(not Persistent.has("Temp.Dir.Leaf"))
 assert(current.child(0)==current.child(1))

@@ -13,3 +13,62 @@ for (iteration=0;iteration<512;iteration++) {
     assert(registry.retire(root,survivor))
     assert(registry.size()==baseline)
 }
+
+// Equal numbers in another registry do not convey authority.
+otherRegistry=new Registry()
+ownerProbe=registry.create("owner")
+targetProbe=registry.create("target")
+targetPolicy=registry.policy(targetProbe)
+assert(not registry.contains(otherRegistry.root()))
+assert(not targetPolicy.set(root,otherRegistry.root(),2))
+assert(not targetPolicy.set(root,new Resource("unregistered"),1))
+assert(not targetPolicy.allows(root,1.5))
+assert(not targetPolicy.set(root,ownerProbe,3))
+assert(targetPolicy.set(root,ownerProbe,2))
+assert(targetPolicy.set(root,ownerProbe,1))
+assert(#ownerProbe.related()==1)
+assert(not targetPolicy.allows(ownerProbe,2))
+assert(targetPolicy.transfer(root,ownerProbe))
+assert(#ownerProbe.related()==1)
+assert(targetPolicy.set(ownerProbe,root,1))
+// No duplicate grant to the successor may survive owner retirement.
+assert(registry.retire(root,ownerProbe))
+assert(targetPolicy.holder()==root)
+assert(#targetPolicy.accessList()==0)
+assert(registry.retire(root,targetProbe))
+
+probeReader=registry.create("reader")
+probeOwner=registry.create("holder")
+remainingTargets=array.empty(Resource)
+for (step=0;step<64;step++) {
+    testTarget=registry.create("child")
+    assert(registry.policy(testTarget).transfer(root,probeOwner))
+    assert(registry.policy(testTarget).set(probeOwner,probeReader,1))
+    if step%2==0 { assert(registry.retire(probeOwner,testTarget)) }
+    else { remainingTargets=array.append(remainingTargets,testTarget) }
+}
+assert(#probeReader.related()==32 and #probeOwner.related()==32)
+assert(registry.retire(root,probeReader))
+assert(registry.retire(root,probeOwner))
+for remainingTarget in remainingTargets {
+    assert(#registry.policy(remainingTarget).accessList()==0)
+    assert(registry.retire(root,remainingTarget))
+}
+selfTarget=registry.create("self")
+assert(registry.policy(selfTarget).transfer(root,selfTarget))
+assert(registry.retire(selfTarget,selfTarget))
+
+// A session grant changes runtime permissions but not the graph version.
+testClock=new Epoch()
+testRecord=registry.create("record")
+testRecord.observe(testClock)
+testSession=new Session(root,"")
+registry.adopt(testSession)
+assert(registry.policy(testRecord).set(root,testSession,2))
+assert(not registry.policy(testRecord).transfer(root,testSession))
+assert(#registry.policy(testRecord).accessList()==0)
+assert(testClock.version==0)
+assert(registry.retire(root,testSession))
+assert(testClock.version==0)
+assert(registry.retire(root,testRecord))
+assert(registry.size()==baseline)

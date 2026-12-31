@@ -3,7 +3,36 @@ class Epoch {
     version=0
     func touch() { this.version++ }
 }
+// Runtime identifiers are local to one registry and never serialized.
+class RegistryKey { }
 class Resource {
+    private domain=null(RegistryKey)
+    private runtimeId=0
+    private targets=array.empty(Resource)
+    func registerAt(key,oid) {
+        assert(not this.domain.exists() and oid>0)
+        this.domain=key
+        this.runtimeId=oid
+    }
+    func oidIn(key) {
+        if this.domain==key { return this.runtimeId }
+        return 0
+    }
+    func sameRegistry(other) {
+        return this.domain.exists() and other.oidIn(this.domain)>0
+    }
+    // Keep reverse edges for every principal except the immortal system root.
+    func rememberTarget(obj) {
+        if this.runtimeId!=1 { this.targets=array.append(this.targets,obj) }
+    }
+    func forgetTarget(obj) {
+        if this.runtimeId==1 { return }
+        i=array.indexOf(this.targets,obj)
+        assert(i>=0)
+        this.targets=array.remove(this.targets,i)
+    }
+    func related() { return this.targets }
+
     public func persistentActor() { return true }
     private epoch=new Epoch()
     func observe(clock) { this.epoch=clock }
@@ -39,35 +68,53 @@ class Policy {
     init(target,owner) { this.target=target; this.owner=owner }
     public func allows(actor,required) {
         if not this.target.exists() or not actor.exists() { return false }
-        if required<1 or required>3 { return false }
+        if required!=1 and required!=2 and required!=3 { return false }
         if actor==this.owner { return true }
         for grant in this.grants {
             if grant.actor==actor { return grant.level>=required }
         }
         return false
     }
-    func set(by,actor,level) {
-        if not this.allows(by,3) or not actor.exists() or actor==this.owner { return false }
-        if level!=0 and level!=1 and level!=2 { return false }
-        i=0
-        while i<#this.grants {
+    private func removeGrant(actor,retiring) {
+        for (i=0;i<#this.grants;i++) {
             if this.grants[i].actor==actor {
                 this.grants=array.remove(this.grants,i)
-                break
+                if not retiring { actor.forgetTarget(this.target) }
+                if actor.persistentActor() { this.target.changed() }
+                return
             }
-            i++
         }
-        this.target.changed()
-        if level!=0 { this.grants=array.append(this.grants,new Grant(actor,level)) }
+    }
+    func set(by,actor,level) {
+        if not this.allows(by,3) or not actor.exists() or actor==this.owner { return false }
+        if not this.target.sameRegistry(actor) { return false }
+        if level!=0 and level!=1 and level!=2 { return false }
+        if level==0 { this.removeGrant(actor,false); return true }
+        for grant in this.grants {
+            if grant.actor==actor {
+                if grant.level!=level {
+                    grant.level=level
+                    if actor.persistentActor() { this.target.changed() }
+                }
+                return true
+            }
+        }
+        this.grants=array.append(this.grants,new Grant(actor,level))
+        actor.rememberTarget(this.target)
+        if actor.persistentActor() { this.target.changed() }
         return true
     }
+    // Registry retirement only. The dying actor's entire list is discarded.
     func detach(actor,successor) {
-        if this.owner==actor { this.owner=successor; this.target.changed() }
-        i=0
-        while i<#this.grants {
-            if this.grants[i].actor==actor { this.grants=array.remove(this.grants,i); this.target.changed(); return }
-            i++
-        }
+        if this.owner==actor {
+            this.removeGrant(successor,false)
+            this.owner=successor
+            this.target.changed()
+        } else { this.removeGrant(actor,true) }
+    }
+    func releaseTarget() {
+        this.owner.forgetTarget(this.target)
+        for grant in this.grants { grant.actor.forgetTarget(this.target) }
     }
     func holder() { return this.owner }
     func accessList() {
@@ -78,8 +125,14 @@ class Policy {
         return durable
     }
     func transfer(by,actor) {
+        if not actor.exists() { return false }
+        // A transient principal cannot be an owner in a durable snapshot.
+        if this.target.persistentActor() and not actor.persistentActor() { return false }
         if not this.set(by,actor,0) { return false }
+        this.owner.forgetTarget(this.target)
         this.owner=actor
+        actor.rememberTarget(this.target)
+        this.target.changed()
         return true
     }
 }
@@ -95,12 +148,14 @@ class Entry {
 }
 // Only EL1 holds this registry. Never reuse an OID within a boot.
 class Registry {
+    private key=new RegistryKey()
     private entries=array.empty(Entry)
     private positions={}
     private last=0
     private system=null(Resource)
     init() {
         this.system=new Resource("system")
+        this.system.registerAt(this.key,1)
         this.entries=[new Entry(this.system,this.system,1)]
         this.positions["1"]=0
         this.last=1
@@ -110,16 +165,17 @@ class Registry {
     func adopt(obj) {
         if this.contains(obj) { return obj }
         this.last++
+        obj.registerAt(this.key,this.last)
         this.positions[string(this.last)]=#this.entries
         this.entries=array.append(this.entries,new Entry(obj,this.system,this.last))
         return obj
     }
     func id(obj) {
         if not obj.exists() { return 0 }
-        for entry in this.entries {
-            if entry.target==obj { return entry.oid }
-        }
-        return 0
+        oid=obj.oidIn(this.key)
+        if oid==0 or not this.live(oid) { return 0 }
+        if this.entries[this.positions[string(oid)]].target!=obj { return 0 }
+        return oid
     }
     func contains(obj) { return this.id(obj)!=0 }
     func policy(obj) {
@@ -145,8 +201,11 @@ class Registry {
         oid=this.id(obj)
         if oid<=1 { return false }
         if not this.resolve(actor,oid,3).exists() { return false }
-        for item in this.entries {
-            if item.exists() { item.policy.detach(obj,this.system) }
+        // Drop incoming references before walking outgoing edges (self grants).
+        this.policy(obj).releaseTarget()
+        affected=obj.related()
+        for target in affected {
+            this.policy(target).detach(obj,this.system)
         }
         // Compact storage while keeping every surviving external ID unchanged.
         atIndex=this.positions[string(oid)]
