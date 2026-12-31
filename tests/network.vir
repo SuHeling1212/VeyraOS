@@ -1,0 +1,24 @@
+func receiveFrame() {
+    n=0
+    while n==0 { n=CPU.invoke(19) }
+    assert(Shared.load(512)==n)
+    return n
+}
+for (i=1;i<=3;i++) { assert(CPU.invoke(62000+i)==1) }
+assert(CPU.invoke(19)==0)
+io.println(1)
+CPU.invoke(3)
+assert(receiveFrame()==60)
+assert(CPU.invoke(20)==0)
+io.println(2)
+CPU.invoke(3)
+Shared.store(512,1515)
+assert(CPU.invoke(20)==0)
+for (j=0;j<32;j++) {
+    size=receiveFrame()
+    assert(CPU.invoke(20)==size)
+}
+io.println(3)
+CPU.invoke(3)
+assert(CPU.invoke(20)==0)
+assert(CPU.invoke(19)==0)

@@ -87,6 +87,12 @@ class Board {
         }
         throw "missing device tree end"
     }
+    func network() {
+        for base in this.ports {
+            if native.netInit(base)==1 { return true }
+        }
+        return false
+    }
     func disk() {
         for base in this.ports {
             if native.diskInit(base)==1 { return true }
