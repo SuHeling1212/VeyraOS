@@ -4,7 +4,7 @@ Virel 编写的 ARM64 实验内核。目标为 QEMU virt、GICv3、Cortex-A57、
 
 ## 启动
 
-在包含 build/veyra.elf 的发布目录执行 ./run.sh。需要 qemu-system-aarch64。结束时从宿主终止 QEMU。无交互检查使用 python3 tests/boot.py，会核对每条串口输出，回送中文、NUL 和 0xff，随后结束虚拟机。
+在包含 build/veyra.elf 的发布目录执行 ./run.sh。需要 qemu-system-aarch64。结束时可在串口按 Ctrl+] 再输入 !o。无交互检查使用 python3 tests/boot.py，会核对每条串口输出，回送中文、NUL 和 0xff，随后结束虚拟机。
 
 从源码构建需要 JDK 21、gcc-aarch64-linux-gnu 和 Virel 3380a22503408805d949b65500c80fc157732e57。默认相邻目录 ../repo 为编译器源码，亦可指定 VIRELC。复测命令如下。
 
@@ -151,3 +151,7 @@ tests/powercut.py 在同一磁盘上反复启动两个应用，收到同步成�
 默认单核。可用 VEYRA_CPUS=4 ./run.sh 在 QEMU virt 启动四核。CPU0 通过 PSCI 启动最多三个辅助核。每核有独立工作描述符，CPU0 独占分配决策，按 2 MiB 块分配清零工作，等待所有写入完成后才发布地址空间。辅助核空闲时进入 WFE。各核有独立的页表根、内核栈和时钟中断。磁盘任务可以跨核迁移。主核统一分派并等待本批所有任务交还执行权，然后串行处理事件和撤销映射。尚未支持 CPU 热插拔、各核独立运行队列和异步磁盘请求。没有验证真机缓存一致性或性能增益。
 
 VEYRA_TEST_SMP=1 ./build.sh 后执行 VEYRA_CPUS=4 python3 tests/boot.py 会额外创建和释放 20 次地址空间，并检查每个辅助核都完成过清零工作。三个 EL0 任务随后轮换 CPU 进行 12 轮抢占，撤销映射后再由主核验证异常。
+
+## 同步、重启和关机
+
+管理员串口先按 Ctrl+]，再输入 !s 同步、!r 热重启或 !o 关机。内核在各核都已交还用户上下文的间隙执行命令，先同步持久化对象并刷新磁盘。写入失败时取消电源操作。恢复控制台可关机或重启，不会修复或刷新故障盘。普通内存、等待中的消息和进程不跨重启保留。tests/power.py 在同一虚拟机验证三次热重启和一次正常关机。

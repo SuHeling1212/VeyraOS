@@ -1,0 +1,25 @@
+import "graph.vir"
+
+// Called only by the privileged console between batches. All CPUs are
+// quiescent with respect to application state until this function returns.
+func powerControl(action,space,storageReady) {
+    if storageReady {
+        if space.exists() {
+            try { space.sync() }
+            catch err { io.println("checkpoint failed"); return }
+        }
+        if native.diskIO(4,0)!=1 { io.println("flush failed"); return }
+    }
+    if action==115 {
+        if storageReady { io.println("synced") } else { io.println("disk unavailable") }
+        return
+    }
+    if action==114 {
+        io.println("reset")
+        native.power(1)
+    } else {
+        io.println("power off")
+        native.power(0)
+    }
+    io.println("power operation failed")
+}

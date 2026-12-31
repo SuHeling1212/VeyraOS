@@ -343,3 +343,17 @@ virel_u64_2_startCore:
     sev
     b .LwaitWork
 .size virel_u64_2_startCore,.-virel_u64_2_startCore
+
+.global virel_u64_1_power
+.type virel_u64_1_power,%function
+virel_u64_1_power:
+    cmp x0,#1
+    b.hi 1f
+    mov x1,#8
+    movk x1,#0x8400,lsl #16
+    add x0,x1,x0
+    dsb sy
+    hvc #0
+1:  mov x0,#0
+    ret
+.size virel_u64_1_power,.-virel_u64_1_power
