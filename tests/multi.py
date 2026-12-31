@@ -15,6 +15,15 @@ def command(keys, *lines):
     vm.stdin.flush()
     expect(*lines)
 
+def wait_for_input(slot):
+    # Printing a newline and writing shared memory are separate events.
+    # Synchronize on the next blocking receive before revoking the mapping.
+    while True:
+        command('s'+str(slot))
+        state=vm.stdout.readline().strip()
+        if state==b'waiting': return
+        assert state==b'running',state
+
 signal.signal(signal.SIGALRM, timeout)
 with tempfile.TemporaryDirectory() as tmp:
     disk = Path(tmp)/'disk.raw'
@@ -70,7 +79,7 @@ with tempfile.TemporaryDirectory() as tmp:
             command('4','41')
             for i in [2,*range(5,10)]:
                 command(str(i))
-                command('s'+str(i),'waiting')
+                wait_for_input(i)
             command('s1','waiting')
             command('s3','waiting')
             command('i3x','queued','app rejected')
@@ -78,6 +87,7 @@ with tempfile.TemporaryDirectory() as tmp:
             command('m45','connected')
             command('i4x','queued','1')
             command('i5x','queued','789')
+            wait_for_input(5)
             command('u4','unmapped')
             command('i5x','queued','app rejected')
             command('i4x','queued','123','app exited')
@@ -86,12 +96,13 @@ with tempfile.TemporaryDirectory() as tmp:
             command('m45','connected')
             command('i4x','queued','1')
             command('i5x','queued','789')
+            wait_for_input(5)
             command('k4','killed')
             command('i5x','queued','app rejected')
             command('c26','connected')
             command('i2x','queued','65','app exited')
             command('6')
-            command('s6','waiting')
+            wait_for_input(6)
             command('i2x','queued','0','app exited')
             command('p6','paused')
             command('i6Z','queued')

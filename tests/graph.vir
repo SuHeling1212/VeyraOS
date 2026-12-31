@@ -16,9 +16,26 @@ if not Persistent.has("Home") {
     }
     assert(registry.policy(sub).set(root,home,1))
     assert(registry.policy(sub).transfer(root,sub))
+    memo=new Document("memo") at Persistent.Work.Notes.First
+    memo.title="多级路径"
+    Persistent.publish("Work.Notes.Second",home)
+    Persistent.publish("Temp.Dir.Leaf",memo)
+    assert(Persistent.unlink("Temp.Dir.Leaf"))
+    assert(not tree.lookup(root,"Persistent.Temp").exists())
+    discard=new Resource("obsolete") at Persistent.Work.Notes.Discard
+    assert(registry.retire(root,discard))
+    Persistent.sync()
+    assert(not Persistent.has("Work.Notes.Discard"))
+    blockedPath=false
+    try { Persistent.publish("Work.Notes",home) } catch collision { blockedPath=true }
+    assert(blockedPath)
     Persistent.sync()
 }
 current=tree.lookup(root,"Persistent.Home")
+assert(tree.lookup(root,"Persistent.Work.Notes.Second")==current)
+assert(tree.lookup(root,"Persistent.Work.Notes.First").reflectGet("title","")=="多级路径")
+assert(not tree.lookup(alice,"Persistent.Work.Notes.First").exists())
+assert(not Persistent.has("Temp.Dir.Leaf"))
 assert(current.child(0)==current.child(1))
 assert(current.child(0).child(0)==current)
 assert(registry.policy(current.child(0)).allows(current,1))

@@ -8,6 +8,62 @@ class Graph {
     private tree=null(Directory)
     private mount=null(Resource)
     private roots={}
+    // Only leaf paths are durable. Rebuild shared directory prefixes at mount.
+    private prefixes={}
+    private folders=array.empty(Resource)
+    private func validatePath(path) {
+        if #path==0 or this.has(path) or map.contains(this.prefixes,path) { throw "path occupied" }
+        prefix=""
+        for part in string.split(path,".") {
+            if #part==0 or this.has(prefix) { throw "invalid path component" }
+            if #prefix>0 { prefix=prefix+"." }
+            prefix=prefix+part
+        }
+        if prefix!=path { throw "invalid path" }
+    }
+    private func mountPath(path,obj) {
+        parent=this.mount
+        parts=string.split(path,".")
+        prefix=""
+        for (i=0;i<#parts-1;i++) {
+            if i>0 { prefix=prefix+"." }
+            prefix=prefix+parts[i]
+            if not map.contains(this.prefixes,prefix) {
+                folder=this.registry.create(parts[i])
+                this.tree.mountEntry(parent,parts[i],folder)
+                this.prefixes[prefix]=#this.folders
+                this.folders=array.append(this.folders,folder)
+            }
+            parent=this.folders[this.prefixes[prefix]]
+        }
+        this.tree.mountEntry(parent,parts[#parts-1],obj)
+    }
+    private func unmountPath(path) {
+        parts=string.split(path,".")
+        prefix=""
+        chain=[this.mount]
+        names=[""]
+        for (i=0;i<#parts-1;i++) {
+            if i>0 { prefix=prefix+"." }
+            prefix=prefix+parts[i]
+            chain=array.append(chain,this.folders[this.prefixes[prefix]])
+            names=array.append(names,prefix)
+        }
+        admin=this.registry.root()
+        if not this.tree.unlink(admin,chain[#parts-1],parts[#parts-1]) { return false }
+        depth=#parts-1
+        while depth>0 {
+            for other in this.roots {
+                if other!=path and string.indexOf(other,names[depth]+".")==0 { return true }
+            }
+            assert(this.tree.unlink(admin,chain[depth-1],parts[depth-1]))
+            this.folders[this.prefixes[names[depth]]]=null(Resource)
+            this.prefixes=map.remove(this.prefixes,names[depth])
+            assert(this.registry.retire(admin,chain[depth]))
+            depth--
+        }
+        return true
+    }
     private objects=array.empty(Resource)
     private sequence=0
     private generation=0
@@ -104,13 +160,15 @@ class Graph {
         for (r=0;r<total;r++) {
             name=input.get()
             slot=number(input.get())
+            this.validatePath(name)
+            if slot==0 { throw "invalid root" }
             this.roots[name]=slot
-            this.tree.mountEntry(this.mount,name,this.ref(slot))
+            this.mountPath(name,this.ref(slot))
         }
     }
     func has(name) { return map.contains(this.roots,name) }
     func publish(name,obj) {
-        if this.has(name) or #name==0 or string.contains(name,".") { throw "invalid graph entry" }
+        this.validatePath(name)
         if obj==this.registry.root() { throw "cannot publish system root" }
         slot=this.track(obj)
         this.roots[name]=slot
@@ -118,17 +176,22 @@ class Graph {
             this.roots=map.remove(this.roots,name)
             throw err
         }
-        this.tree.mountEntry(this.mount,name,obj)
+        this.mountPath(name,obj)
         return obj
     }
     func unlink(name) {
-        if not this.has(name) { return false }
+        if not this.has(name) or not this.unmountPath(name) { return false }
         this.roots=map.remove(this.roots,name)
         this.epoch.touch()
-        return this.tree.unlink(this.registry.root(),this.mount,name)
+        return true
     }
     func checkpoint() {
         // Trace into a new dense table. Runtime references are never cloned.
+        expired=array.fill(0,"")
+        for path in this.roots {
+            if not this.entry(path).exists() { expired=array.append(expired,path) }
+        }
+        for dead in expired { assert(this.unlink(dead)) }
         old=this.objects
         previous=this.roots
         this.objects=array.empty(Resource)

@@ -21,4 +21,4 @@ jobs:
           java-version: '21'
       - run: sudo apt-get update && sudo apt-get install -y qemu-system-arm gcc-aarch64-linux-gnu
       - run: VIRELC=compiler/virelc OPT=${{ matrix.opt }} VEYRA_TEST_ARENA=1 ./build.sh && python3 tests/boot.py
-      - run: VIRELC=compiler/virelc OPT=${{ matrix.opt }} bash -c "./build.sh && python3 tests/recovery.py && python3 tests/load.py && python3 tests/graph.py && python3 tests/multi.py && python3 tests/rescue.py && python3 tests/context.py"
+      - run: VIRELC=compiler/virelc OPT=${{ matrix.opt }} bash -c "./build.sh && python3 tests/recovery.py && python3 tests/load.py && python3 tests/graph.py && python3 tests/multi.py && python3 tests/rescue.py && python3 tests/context.py && python3 tests/powercut.py"

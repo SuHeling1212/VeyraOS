@@ -79,7 +79,9 @@ class Job extends Resource {
     func invoke(op,registry,space) {
         if op==3 { this.waiting=true; return }
         reply=0
-        if op>=62000 and op<=64256 { reply=this.memoryOp(op) }
+        if op==4 and this.state.exists() and space.exists() {
+            try { space.sync(); reply=1 } catch err { reply=0 }
+        } else if op>=62000 and op<=64256 { reply=this.memoryOp(op) }
         else if op>=256 and op<=511 {
             if this.destination.exists() and this.destination.enqueue(op-256) { reply=1 }
         } else if op>=1000 and op<=61000 {

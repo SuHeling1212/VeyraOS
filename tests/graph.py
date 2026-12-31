@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory() as tmp:
     disk=Path(tmp)/'disk.raw'
     env=dict(os.environ,VEYRA_DISK=str(disk))
     src=Path(tmp)/'counter.vir'
-    src.write_text('io.println(CPU.invoke(1)-1); io.println(CPU.invoke(2)-1)')
+    src.write_text('io.println(CPU.invoke(1)-1); io.println(CPU.invoke(2)-1); assert(CPU.invoke(4)==1)')
     app=src.with_suffix('.bin')
     sp.run([env.get('VIRELC','../repo/virelc'),'--target','arm64-el0',str(src),'-o',str(app)],check=True)
     sp.run(['python3','tools/install.py',str(disk),'0',str(app)],check=True)
