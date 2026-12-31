@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert b'panic' not in line,line
                 if b'K15 recovery' in line: break
             command('0',b'1')
-            command('w0',b'updated')
+            command('b0',b'updated')
             command('i0x',b'queued',b'2')
             command('1',b'4')
             command('w1',b'updated')

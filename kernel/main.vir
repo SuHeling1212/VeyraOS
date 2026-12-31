@@ -128,9 +128,12 @@ assert(not registry.resolve(root,old,1).exists())
 io.println("K9 object space")
 tree=new Directory(registry)
 netNode=null(Resource)
+udpNode=null(Resource)
 if detected and board.network() {
     netNode=registry.create("network")
-    devices.attachNetwork(registry.policy(netNode))
+    udpNode=registry.create("udp")
+    devices.attachNetwork(registry.policy(netNode),registry.policy(udpNode))
+    assert(tree.bind(root,root,"UDP",udpNode))
     assert(tree.bind(root,root,"Network",netNode))
 }
 clockNode=null(Resource)
@@ -239,12 +242,15 @@ while true {
                 } else if not job.exists() { io.println("no job") }
                 else if command==101 or command==120 or command==105 or command==99 or command==109 { recipient=job; extra=command }
                 else if command==117 { job.revokePages(); io.println("unmapped") }
-                else if command==110 or command==119 or command==122 {
+                else if command==98 or command==110 or command==119 or command==122 {
                     if netNode.exists() {
                         permission=0
                         if command==110 { permission=1 }
                         if command==119 { permission=2 }
-                        if permission!=2 { job.closeEndpoint() }
+                        access=0
+                        if command==98 or command==119 { access=2 }
+                        if access==0 { job.closeEndpoint() }
+                        assert(registry.policy(udpNode).set(root,job,access))
                         assert(registry.policy(netNode).set(root,job,permission))
                         io.println("updated")
                     } else { io.println("no network") }
@@ -264,7 +270,7 @@ while true {
                 else if command==104 { job.quantum=125000; io.println("high") }
                 else if command==108 { job.quantum=62500; io.println("normal") }
                 else { io.println(jobs.status(job)) }
-            } else if command==0 and (byte==110 or byte==119 or byte==122 or byte==116 or byte==118 or byte==101 or byte==120 or byte==33 or byte==109 or byte==117 or byte==99 or byte==100 or byte==105 or byte==112 or byte==114 or byte==107 or byte==104 or byte==108 or byte==115) {
+            } else if command==0 and (byte==98 or byte==110 or byte==119 or byte==122 or byte==116 or byte==118 or byte==101 or byte==120 or byte==33 or byte==109 or byte==117 or byte==99 or byte==100 or byte==105 or byte==112 or byte==114 or byte==107 or byte==104 or byte==108 or byte==115) {
                 command=byte
                 pending=true
             } else { io.println("app rejected") }
