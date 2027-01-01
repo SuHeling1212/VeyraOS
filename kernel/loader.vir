@@ -27,7 +27,7 @@ class Job extends Resource {
     peer=null(Job)
     private pages=[]
     func recordReady(op) {
-        if op==74 or op==75 {
+        if op==74 or op==75 or op==96 {
             for (i=1;i<=8;i++) { if this.pages[i]==0 { return false } }
         }
         return this.pages[1]!=0
@@ -88,6 +88,30 @@ class Job extends Resource {
         this.context=handle
         this.installation=native.installation()
     }
+    func readyEvents(mask) {
+        bits=0
+        if mask%2==1 and #this.keys>0 { bits++ }
+        if mask%4>=2 and #this.inbox>0 { bits+=2 }
+        if mask%8>=4 {
+            for status in this.childResult {
+                if status>0 { bits+=4; break }
+            }
+        }
+        if mask%16>=8 and this.ticket.exists() and this.ticket.status!=1 { bits+=8 }
+        return bits
+    }
+    func takeByte(keyboard) {
+        if keyboard {
+            if #this.keys==0 { return 0 }
+            value=this.keys[0]
+            this.keys=array.remove(this.keys,0)
+            return value+1
+        }
+        if #this.inbox==0 { return 0 }
+        value=this.inbox[0]
+        this.inbox=array.remove(this.inbox,0)
+        return value+1
+    }
     func enqueue(value) {
         if #this.inbox>=32 { return false }
         this.inbox=array.append(this.inbox,value)
@@ -132,6 +156,7 @@ class Thread {
     receiveUntil=0
     joining=0
     waitSlot=-1
+    eventMask=0
     wake=0
     result=0
     init(job,context,parent) {
@@ -142,6 +167,13 @@ class Thread {
     func answer(value) { assert(native.reply(this.context,value)==1) }
     func runnable(devices) {
         if this.result!=0 or this.job.paused or this.joining!=0 or this.waitSlot>=0 { return false }
+        if this.eventMask!=0 {
+            bits=this.job.readyEvents(this.eventMask)
+            if bits==0 and (this.wake==0 or native.clockMillis()<this.wake) { return false }
+            this.eventMask=0
+            this.wake=0
+            this.answer(bits)
+        }
         if this.receiveEpoch!=0 {
             received=0
             if this.receiveEpoch==this.job.networkEpoch {
@@ -163,7 +195,9 @@ class Thread {
             this.job.inbox=array.remove(this.job.inbox,0)
             this.waiting=false
         }
-        return this.wake==0 or native.clockMillis()>=this.wake
+        if this.wake!=0 and native.clockMillis()<this.wake { return false }
+        this.wake=0
+        return true
     }
 }
 class Jobs {
@@ -243,7 +277,7 @@ class Jobs {
         if j.paused { return "paused" }
         sleeping=false
         for t in this.threads {
-            if t.job==j and t.result==0 and not t.waiting and not t.readingKey and t.receiveEpoch==0 and t.joining==0 and t.waitSlot<0 {
+            if t.job==j and t.result==0 and t.eventMask==0 and not t.waiting and not t.readingKey and t.receiveEpoch==0 and t.joining==0 and t.waitSlot<0 {
                 if t.wake<=native.clockMillis() { return "running" }
                 sleeping=true
             }
@@ -343,11 +377,24 @@ class Jobs {
         }
         else if op==77 { t.answer(6) }
         else if op==28 { t.readingKey=true }
-        else if op==26 {
+        else if op==93 and t.job.messageReady() {
+            mask=native.messageRead(t.job.context,0)
+            lo=native.messageRead(t.job.context,1)
+            hi=native.messageRead(t.job.context,2)
+            if mask<1 or mask>15 or lo>255 or hi>255 { t.answer(0); return }
+            timeout=lo+hi*256
+            if timeout==0 { t.answer(t.job.readyEvents(mask)); return }
+            t.eventMask=mask
+            if timeout!=65535 { t.wake=native.clockMillis()+timeout }
+        }
+        else if op==94 or op==95 { t.answer(t.job.takeByte(op==94)) }
+        else if op==26 or op==96 {
             written=0
-            if t.job.messageReady() and registry.policy(screen).allows(t.job,2) {
+            if t.job.recordReady(op) and registry.policy(screen).allows(t.job,2) {
                 try {
-                    text=messageText(t.job.context,511)
+                    limit=511
+                    if op==96 { limit=4095 }
+                    text=messageText(t.job.context,limit)
                     io.print(text)
                     written=1
                 } catch err { written=0 }
