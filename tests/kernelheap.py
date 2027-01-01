@@ -22,6 +22,8 @@ with tempfile.TemporaryDirectory() as tmp:
                 print('physical pages before/peak/after EL1 GC:',before,peak,after,flush=True)
                 assert vm.stdout.readline().strip()==b'EL1 emergency pool exhausted and recovered'
                 print('EL1 emergency pool exhausted and recovered',flush=True)
+                assert vm.stdout.readline().strip()==b'EL1 allocation exception recovered'
+                print('EL1 allocation exception recovered',flush=True)
             finally:
                 signal.alarm(0)
                 vm.terminate()

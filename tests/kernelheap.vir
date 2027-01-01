@@ -14,3 +14,23 @@ io.println(heapAfter)
 
 assert(native.kernelReserveSelfTest()==1)
 io.println("EL1 emergency pool exhausted and recovered")
+// A genuine physical OOM: this array cannot fit in 320 MiB but is within
+// the virtual heap limit. The error must be catchable without allocation.
+oomCaught=false
+savedError=""
+reserveBeforeOOM=native.kernelReserveFree()
+try {
+    tooLarge=array.fill(50331648,61)
+    assert(tooLarge[0]==61)
+} catch allocationError {
+    assert(allocationError=="kernel heap exhausted")
+    savedError=allocationError
+    oomCaught=true
+}
+assert(oomCaught)
+assert(heapAfterBuffer[0]==19 and heapAfterBuffer[524287]==19)
+freshAfterOOM=array.fill(262144,23)
+assert(freshAfterOOM[0]==23 and freshAfterOOM[262143]==23)
+assert(savedError=="kernel heap exhausted")
+assert(native.kernelReserveFree()==reserveBeforeOOM)
+io.println("EL1 allocation exception recovered")
