@@ -77,6 +77,12 @@ with tempfile.TemporaryDirectory() as tmp:
                     dict(type='rel',data=dict(axis='x',value=7))])
                 assert int(query('keyboard'))==(1<<48)+(30<<32)+1
                 assert int(query('mouse'))==(2<<48)+7
+                vm.stdin.write(b'\x1d:=')  # finish the line through VirtIO
+                vm.stdin.flush()
+                for key in ['4','2','ret']:
+                    qmp('input-send-event',events=[
+                        dict(type='key',data=dict(down=True,key=dict(type='qcode',data=key)))])
+                assert vm.stdout.readline().strip()==b'42'
                 qmp('screendump',filename=tmp+'/screen.ppm')
                 pixels=Path(tmp+'/screen.ppm').read_bytes()
                 assert bytes.fromhex('101018') in pixels and bytes.fromhex('5bffd0') in pixels

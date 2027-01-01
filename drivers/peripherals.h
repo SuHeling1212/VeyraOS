@@ -120,3 +120,15 @@ U virel_u64_1_inputEvent(U kind) {
     REG(100)=REG(96); REG(80)=0;
     return ev;
 }
+
+// Caller supplies a five-bit row mask per line, least significant row first.
+U virel_u64_5_paintGlyph(U x,U y,U mask,U scale,U color) {
+    if(!scale || scale>2 || x>VIEW_W-5*scale || y>VIEW_H-7*scale || color>0xffffff) return 0;
+    for(U row=0;row<7;row++,mask>>=5)
+        for(U col=0;col<5;col++)
+            if(mask&(16UL>>col))
+                for(U j=0;j<scale;j++)
+                    for(U k=0;k<scale;k++)
+                        AT(W,PIXELS+4*((y+row*scale+j)*VIEW_W+x+col*scale+k))=color;
+    return 1;
+}

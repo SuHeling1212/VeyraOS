@@ -31,4 +31,4 @@ fi
 if [ -n "${VEYRA_QMP:-}" ]; then
     set -- "$@" -qmp "unix:$VEYRA_QMP,server=on,wait=off"
 fi
-exec qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a57 -m "${ram}M" -smp "$cpus" -global virtio-mmio.force-legacy=false "$@" -nodefaults -display none -serial stdio -monitor none -device "loader,file=$dtb,addr=0x45200000,force-raw=on" -kernel build/veyra.elf
+exec qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a57 -m "${ram}M" -smp "$cpus" -global virtio-mmio.force-legacy=false "$@" -nodefaults -display "${VEYRA_DISPLAY:-none}" -serial stdio -monitor none -device "loader,file=$dtb,addr=0x45200000,force-raw=on" -kernel build/veyra.elf

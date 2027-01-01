@@ -14,6 +14,16 @@ class Process extends Resource {
     installation=0
     port=-1
     nested=false
+    private displayName=""
+    func nameInstance(label) {
+        assert(this.displayName=="")
+        this.displayName=label
+        this.revised()
+    }
+    public func name() {
+        if this.displayName!="" { return this.displayName }
+        return "app"
+    }
     applicationId=0
     sessionId=0
     paused=false
@@ -346,6 +356,7 @@ class Jobs {
             j=this.load(image.slot,this.registry,screen,image.expected)
             if j.exists() {
                 j.nested=true
+                j.nameInstance(app.name())
                 j.applicationId=oid
                 j.sessionId=sessionId
             }

@@ -305,6 +305,7 @@ extra=0
 discardPaste=false
 while true {
     byte=devices.read(console,root)
+    if byte<0 and editing { byte=peripherals.keyByte(registry,root) }
     if byte>=0 {
         if editing {
             if byte==3 { editing=false }
