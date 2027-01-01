@@ -57,18 +57,35 @@ class Selection {
         return 1
     }
     func invoke(op,actor,context,prefix,registry,space) {
-        if op==27 or op==83 {
+        if op==27 or op==83 or op==164 {
             pos=native.messageRead(context,0)
-            if pos>511 { return 0 }
-            label=space.recordAt("Applications."+prefix+".",pos,op==83)
+            if pos>4095 { return 0 }
+            label=space.recordAt("Applications."+prefix+".",pos,op!=27,op==164)
             if #label==0 { return 0 }
             return returnText(context,label,511)
         }
+        nested=op>=160 and op<=163
+        if nested {
+            if op==160 { op=12 }
+            else if op==161 { op=80 }
+            else if op==162 { op=81 }
+            else { op=82 }
+        }
         if op==12 or op==13 or (op>=80 and op<=82) {
             this.close(space)
-            name=messageText(context,511)
-            if #name==0 or #name>64 or string.contains(name,".") { return 0 }
-            path="Applications."+prefix+"."+name
+            relative=messageText(context,511)
+            if #relative==0 or (not nested and string.contains(relative,".")) { return 0 }
+            parts=string.split(relative,".")
+            if #parts==0 or #parts>16 { return 0 }
+            checked=""
+            for part in parts {
+                if #part==0 or #part>64 { return 0 }
+                if #checked>0 { checked=checked+"." }
+                checked=checked+part
+            }
+            if relative!=checked { return 0 }
+            name=parts[#parts-1]
+            path="Applications."+prefix+"."+relative
             if op==12 or op==80 {
                 if space.has(path) { return 0 }
                 item=null(Resource)

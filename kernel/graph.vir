@@ -197,12 +197,14 @@ class Graph {
             this.mountPath(name,this.ref(slot))
         }
     }
-    func recordAt(prefix,index,includeObjects) {
+    func recordAt(prefix,index,includeObjects,nested) {
         for path in this.roots {
             if string.indexOf(path,prefix)==0 {
                 item=this.entry(path)
                 if item.exists() and (item.type()=="String" or (includeObjects and item.type()=="Value")) {
-                    if index==0 { return item.name() }
+                    relative=string.slice(path,#prefix,#path)
+                    if not nested and string.contains(relative,".") { continue }
+                    if index==0 { return relative }
                     index--
                 }
             }

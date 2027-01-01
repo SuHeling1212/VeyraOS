@@ -66,6 +66,36 @@ func inspectObjects() {
 assert(CPU.invoke(13)==0)
 assert(CPU.invoke(62001)==1)
 inspectObjects()
+func checkTree() {
+    assert(request(160,"a..b")==0)
+    assert(request(161,".hidden")==0)
+    assert(request(162,"a.")==0)
+    first=request(162,"工程.源码.main")
+    if first==0 {
+        first=request(160,"工程.源码.main")
+        assert(first>0)
+        assert(request(15,"正文")==1)
+        assert(request(161,"工程.测试.main")>0)
+        assert(request(91,"passed:boolean")==1)
+    }
+    assert(request(160,"工程")==0)
+    assert(request(160,"工程.源码.main.child")==0)
+    assert(request(163,"工程.源码.main")==first)
+    assert(request(15,"bad")==0)
+    assert(CPU.invoke(14)==1 and receiveText()=="正文")
+    assert(request(162,"工程.测试.main")!=first)
+    assert(request(86,"passed")==1 and receiveText()=="false")
+    hits=0
+    for (i=0;i<5;i++) {
+        Shared.store(512,i)
+        if CPU.invoke(164)==0 { break }
+        name=receiveText()
+        if name=="工程.源码.main" { hits++ }
+        if name=="工程.测试.main" { hits+=2 }
+    }
+    assert(hits==3)
+}
+checkTree()
 sendText("a.b")
 assert(CPU.invoke(12)==0)
 sendText("笔记")
