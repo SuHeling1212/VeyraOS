@@ -99,8 +99,23 @@ class NetworkDevice extends Device {
 class Network extends Resource {
     init() { super("network") }
 }
+// A disk image reference is private to the loader. Granting launch access
+// never grants access to the backing record.
+class ImageRef extends Resource {
+    slot=0
+    expected=0
+    init(index,installation) {
+        super("image")
+        this.slot=index
+        this.expected=installation
+    }
+    public func persistentActor() { return false }
+}
 class Application extends Resource {
-    init(slot) { super("launch"+string(slot)) }
+    private image=null(ImageRef)
+    init(label,image) { super(label); this.image=image }
+    func code() { return this.image }
+    public func persistentActor() { return false }
 }
 // Offline device types. Discovery must supply real hardware before mounting.
 class Display extends Device {

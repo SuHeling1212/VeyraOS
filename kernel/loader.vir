@@ -12,6 +12,8 @@ class Process extends Resource {
     installation=0
     port=-1
     nested=false
+    applicationId=0
+    sessionId=0
     paused=false
     quantum=62500
     state=null(Resource)
@@ -189,6 +191,7 @@ class Process extends Resource {
 // A completed child retains a small join record, never its CPU slot or stack.
 class Thread extends Resource {
     public func persistentActor() { return false }
+    lane=0
     job=null(Process)
     selection=new Selection()
     context=0
@@ -255,12 +258,43 @@ class Thread extends Resource {
         return true
     }
 }
+// EL1 owns queue mutations. Each dispatch round visits any thread at most once.
+class RunQueue {
+    private items=array.empty(Thread)
+    private cursor=0
+    private left=0
+    delay=10
+    func size() { return #this.items }
+    func add(t) { this.items=array.append(this.items,t) }
+    func remove(t) {
+        pos=array.indexOf(this.items,t)
+        assert(pos>=0)
+        this.items=array.remove(this.items,pos)
+        if pos<this.cursor { this.cursor-- }
+    }
+    func beginRound() { this.left=#this.items; this.delay=10 }
+    func take(devices,console,foreground) {
+        while this.left>0 {
+            this.left--
+            if this.cursor>=#this.items { this.cursor=0 }
+            candidate=this.items[this.cursor]
+            this.cursor++
+            if candidate.runnable(devices,console,foreground) { return candidate }
+            if not candidate.job.paused and candidate.wake!=0 {
+                remaining=candidate.wake-native.clockMillis()
+                if remaining<this.delay { this.delay=remaining }
+            }
+        }
+        return null(Thread)
+    }
+}
 class Jobs {
     foreground=null(Process)
     private threads=array.empty(Thread)
     private active=array.empty(Process)
-    private cursor=0
-    private executables=array.empty(Resource)
+    private lanes=array.empty(RunQueue)
+    private executables=array.empty(Application)
+    private namedApps=array.empty(Application)
     private appIndex={}
     private apps=null(Resource)
     private registry=null(Registry)
@@ -271,17 +305,51 @@ class Jobs {
         this.tree=tree
         this.processes=processes
         this.apps=apps
+        for (core=0;core<native.schedulerWidth();core++) { this.lanes=array.append(this.lanes,new RunQueue()) }
         for (i=0;i<10;i++) { this.application(i) }
     }
     private func application(i) {
         key=string(i)
         if not map.contains(this.appIndex,key) {
-            app=this.registry.adopt(new Application(i))
+            image=new ImageRef(i,0)
+            this.registry.adopt(image)
+            app=new Application("launch"+string(i),image)
+            this.registry.adopt(app)
             assert(this.tree.bind(this.registry.root(),this.apps,app.name(),app))
             this.appIndex[key]=#this.executables
             this.executables=array.append(this.executables,app)
         }
         return this.executables[this.appIndex[key]]
+    }
+    func installName(admin,label,index,installation) {
+        if admin!=this.registry.root() or #label==0 or #label>64 or string.contains(label,".") { return 0 }
+        if index<0 or index>65535 or math.floor(index)!=index or installation<=0 { return 0 }
+        if string.indexOf(label,"launch")==0 { return 0 }
+        if this.tree.relative(admin,this.apps,label).exists() { return 0 }
+        image=new ImageRef(index,installation)
+        this.registry.adopt(image)
+        app=new Application(label,image)
+        this.registry.adopt(app)
+        assert(this.tree.bind(admin,this.apps,label,app))
+        this.namedApps=array.append(this.namedApps,app)
+        return this.registry.id(app)
+    }
+    func execute(actor,oid,screen,sessionId) {
+        target=this.registry.resolve(actor,oid,2)
+        if not target.exists() { return null(Process) }
+        for app in this.namedApps {
+            if this.registry.id(app)!=oid { continue }
+            image=app.code()
+            if not this.registry.contains(image) { return null(Process) }
+            j=this.load(image.slot,this.registry,screen,image.expected)
+            if j.exists() {
+                j.nested=true
+                j.applicationId=oid
+                j.sessionId=sessionId
+            }
+            return j
+        }
+        return null(Process)
     }
     func authorize(registry,actor,slot,level) {
         if slot<0 or slot>65535 or not actor.exists() { return false }
@@ -381,6 +449,7 @@ class Jobs {
         }
         j=new Process(slot,ctx)
         registry.adopt(j)
+        j.applicationId=registry.id(this.application(slot))
         assert(this.tree.bind(registry.root(),this.processes,"p"+string(registry.id(j)),j))
         assert(registry.policy(screen).set(registry.root(),j,2))
         this.active=array.append(this.active,j)
@@ -402,12 +471,16 @@ class Jobs {
     private func attachThread(t) {
         this.registry.adopt(t)
         assert(this.tree.bind(this.registry.root(),t.job,"t"+string(t.context),t))
+        for (core=1;core<#this.lanes;core++) {
+            if this.lanes[core].size()<this.lanes[t.lane].size() { t.lane=core }
+        }
+        this.lanes[t.lane].add(t)
         this.threads=array.append(this.threads,t)
     }
     private func forget(t) {
         pos=array.indexOf(this.threads,t)
         this.threads=array.remove(this.threads,pos)
-        if pos<this.cursor { this.cursor-- }
+        this.lanes[t.lane].remove(t)
         assert(this.tree.unlink(this.registry.root(),t.job,"t"+string(t.context)))
         assert(this.registry.retire(this.registry.root(),t))
     }
@@ -654,18 +727,20 @@ class Jobs {
         if devices.pump() { delay=1 }
         if space.exists() and space.poll() { delay=1 }
         batch=array.empty(Thread)
-        width=native.schedulerWidth()
-        for (attempt=0;attempt<#this.threads;attempt++) {
-            if this.cursor>=#this.threads { this.cursor=0 }
-            j=this.threads[this.cursor]
-            this.cursor++
-            if j.runnable(devices,console,this.foreground) {
-                batch=array.append(batch,j)
-                if #batch==width { break }
-            } else if not j.job.paused and j.wake!=0 {
-                left=j.wake-native.clockMillis()
-                if left<delay { delay=left }
+        width=#this.lanes
+        for queue in this.lanes { queue.beginRound() }
+        for (core=0;core<width;core++) {
+            // A core with no runnable local thread borrows from another lane.
+            for (offset=0;offset<width;offset++) {
+                lane=this.lanes[(core+offset)%width]
+                nextThread=lane.take(devices,console,this.foreground)
+                if lane.delay<delay { delay=lane.delay }
+                if nextThread.exists() {
+                    batch=array.append(batch,nextThread)
+                    break
+                }
             }
+            if #batch<=core { break }
         }
         if #batch==0 {
             if idle and delay>0 { native.waitIRQ(delay*62500,1) }
