@@ -47,6 +47,15 @@ class Selection {
     private writable=false
     private key=""
     private target=null(Resource)
+    func close(space) {
+        old=this.target
+        this.target=null(Resource)
+        this.writable=false
+        this.key=""
+        if not old.exists() { return 0 }
+        if old.releaseValue() { space.sync() }
+        return 1
+    }
     func invoke(op,actor,context,prefix,registry,space) {
         if op==27 or op==83 {
             pos=native.messageRead(context,0)
@@ -56,22 +65,20 @@ class Selection {
             return returnText(context,label,511)
         }
         if op==12 or op==13 or (op>=80 and op<=82) {
-            this.writable=false
-            this.target=null(Resource)
-            this.key=""
+            this.close(space)
             name=messageText(context,511)
             if #name==0 or #name>64 or string.contains(name,".") { return 0 }
             path="Applications."+prefix+"."+name
             if op==12 or op==80 {
                 if space.has(path) { return 0 }
                 item=null(Resource)
-                if op==80 { item=new Document(name) }
-                else { item=new AppRecord(name) }
+                if op==80 { item=new Value(name,"Object") }
+                else { item=new String("") }
                 try { this.target=space.publish(path,item) }
                 catch err { registry.retire(registry.root(),item); return 0 }
             } else { this.target=space.entry(path) }
             if not this.target.exists() { return 0 }
-            if this.target.type()!="AppRecord" and (op==13 or this.target.type()!="Document") {
+            if this.target.type()!="String" and (op==13 or this.target.type()!="Value") {
                 this.target=null(Resource)
                 return 0
             }
@@ -82,6 +89,7 @@ class Selection {
                 this.target=null(Resource)
                 return 0
             }
+            this.target.retainValue()
             this.writable=level==2
             this.key=path
             return this.target.identity()
@@ -93,20 +101,20 @@ class Selection {
         if op==14 { return returnText(context,this.target.text(),511) }
         if op==17 { return this.target.count()+1 }
         canWrite=this.writable and rights.allows(actor,2)
-        if op==84 { return returnText(context,this.target.type(),511) }
+        if op==84 { return returnText(context,this.target.storedType(),511) }
         if op==85 { return returnText(context,describeField(this.target,native.messageRead(context,0)),511) }
         if op==86 { return returnText(context,readField(this.target,messageText(context,511)),511) }
         if op==88 { return returnText(context,callMethod(this.target,messageText(context,511),canWrite),511) }
         if op==89 { return returnText(context,describeMethod(native.messageRead(context,0)),511) }
         if not canWrite { return 0 }
+        if op==91 { return addField(this.target,messageText(context,511)) }
         if op==87 { return writeField(this.target,messageText(context,511)) }
         if op==75 { this.target.edit(messageText(context,4095)); return 1 }
         if op==15 { this.target.edit(messageText(context,511)); return 1 }
         if op==18 { return this.target.bump()+1 }
         if op==16 {
             if not space.removeRecord(this.key,this.target) { return 0 }
-            this.target=null(Resource)
-            this.key=""
+            this.close(space)
             return 1
         }
         return 0

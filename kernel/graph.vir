@@ -84,7 +84,6 @@ class Graph {
     private generation=0
     private epoch=new Epoch()
     private written=0
-    private scanFields=false
     private pending=null(WriteTicket)
     func poll() {
         if not this.pending.exists() { return false }
@@ -106,7 +105,7 @@ class Graph {
     }
     func sync() {
         while this.poll() {}
-        if this.scanFields or this.epoch.version!=this.written { this.checkpoint() }
+        if this.epoch.version!=this.written { this.checkpoint() }
     }
     func entry(name) {
         if not this.has(name) { return null(Resource) }
@@ -146,7 +145,6 @@ class Graph {
         index=array.indexOf(this.objects,obj)
         if index>=0 { return index+1 }
         if not graphType(obj.type()) { throw "unsupported graph type" }
-        if obj.type()=="Document" { this.scanFields=true }
         obj.observe(this.epoch)
         this.registry.adopt(obj)
         if obj.identity()==0 {
@@ -166,9 +164,7 @@ class Graph {
         for (i=0;i<count;i++) {
             kind=input.get()
             obj=instantiate(kind,input.get(),input)
-            if obj.type()=="Document" { this.scanFields=true }
             this.registry.adopt(obj)
-            if obj.type()!="ArchivedRecord" { restoreFields(input,obj) }
             obj.observe(this.epoch)
             obj.identify(number(input.get()))
             obj.edit(input.get())
@@ -201,11 +197,11 @@ class Graph {
             this.mountPath(name,this.ref(slot))
         }
     }
-    func recordAt(prefix,index,includeDocuments) {
+    func recordAt(prefix,index,includeObjects) {
         for path in this.roots {
             if string.indexOf(path,prefix)==0 {
                 item=this.entry(path)
-                if item.exists() and (item.type()=="AppRecord" or (includeDocuments and item.type()=="Document")) {
+                if item.exists() and (item.type()=="String" or (includeObjects and item.type()=="Value")) {
                     if index==0 { return item.name() }
                     index--
                 }
@@ -217,6 +213,10 @@ class Graph {
     func publish(name,obj) {
         this.validatePath(name)
         if obj==this.registry.root() { throw "cannot publish system root" }
+        if obj.type()=="String" and obj.identity()==0 and obj.name()=="" {
+            parts=string.split(name,".")
+            obj.bindLabel(parts[#parts-1])
+        }
         slot=this.track(obj)
         this.roots[name]=slot
         try { this.checkpoint() } catch err {
@@ -233,7 +233,7 @@ class Graph {
         return true
     }
     func removeRecord(path,target) {
-        if (target.type()!="AppRecord" and target.type()!="Document") or this.entry(path)!=target { return false }
+        if (target.type()!="Value" and target.type()!="String") or this.entry(path)!=target { return false }
         oldSlot=this.roots[path]
         if not this.unlink(path) { return false }
         try { this.checkpoint() } catch failure {
@@ -295,8 +295,8 @@ class Graph {
             output.put(obj.name())
             writeFields(output,obj)
             output.put(string(obj.identity()))
-            output.put(obj.text())
-            output.put(string(obj.count()))
+            output.put(obj.diskText())
+            output.put(string(obj.diskCount()))
         }
         for item in this.objects {
             edges=array.empty(Resource)

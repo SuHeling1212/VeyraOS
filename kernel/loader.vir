@@ -281,7 +281,11 @@ class Jobs {
         }
         t.answer(0)
     }
-    private func exited(t,event) {
+    private func dropSelection(t,space) {
+        try { t.selection.close(space) } catch failure { io.println("checkpoint failed") }
+    }
+    private func exited(t,event,space) {
+        this.dropSelection(t,space)
         assert(native.taskRelease(t.context)==1)
         t.result=1
         if event!=0 { t.result=2 }
@@ -307,6 +311,7 @@ class Jobs {
             t=this.threads[i]
             if t.job==j {
                 if t.context!=j.context and t.result==0 { assert(native.taskRelease(t.context)==1) }
+                this.dropSelection(t,space)
                 this.forget(t)
             }
         }
@@ -320,7 +325,10 @@ class Jobs {
     }
     private func syscall(t,registry,screen,space,devices) {
         op=native.eventValue(t.context)
-        if op==3 { t.waiting=true }
+        if op==92 {
+            try { t.answer(t.selection.close(space)) } catch failure { t.answer(0) }
+        }
+        else if op==3 { t.waiting=true }
         else if op==5 { this.spawn(t,false) }
         else if op==6 {
             if t.parent==0 { t.answer(0) }
@@ -346,7 +354,7 @@ class Jobs {
             }
             t.answer(written)
         }
-        else if (op>=12 and op<=18) or op==27 or (op>=80 and op<=89) or op==74 or op==75 {
+        else if (op>=12 and op<=18) or op==27 or (op>=80 and op<=89) or op==91 or op==74 or op==75 {
             result=0
             if space.exists() and t.job.installation!=0 and t.job.recordReady(op) {
                 prefix="I"+string(t.job.slot)+"_"+string(t.job.installation)
@@ -388,7 +396,7 @@ class Jobs {
             try { this.syscall(t,registry,screen,space,devices); return }
             catch err { io.println("app service error") }
         }
-        if t.parent!=0 { this.exited(t,event); return }
+        if t.parent!=0 { this.exited(t,event,space); return }
         status=1
         if event!=0 { status=2 }
         this.finish(j,registry,space,status)

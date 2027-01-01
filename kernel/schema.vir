@@ -13,64 +13,78 @@ class ArchivedRecord extends Resource {
     public func storedType() { return this.tag }
     public func archivedFields() { return this.data }
 }
-class AppRecord extends Resource {
-    init(name) { super(name) }
+// Each graph node owns identity and policy independently of its scalar payload.
+// Field triples retain their wire representation, including old exact fractions.
+class Value extends Resource {
+    private kind=""
+    private fields=[""]
+    init(name,kind) {
+        super(name)
+        assert(kind=="String" or kind=="Object")
+        this.kind=kind
+        this.fields=array.fill(0,"")
+    }
+    public func storedType() { return this.kind }
+    public func archivedFields() { return this.fields }
+    public func defineField(name,kind,value) {
+        if this.kind!="Object" or #this.fields>=192 or #name==0 or #name>64 { return false }
+        if name=="text" or string.contains(name,"=") or string.contains(name,":") { return false }
+        if kind!="string" and kind!="number" and kind!="boolean" { return false }
+        for (i=0;i<#this.fields;i+=3) { if this.fields[i]==name { return false } }
+        this.fields=array.append(this.fields,name)
+        this.fields=array.append(this.fields,kind)
+        this.fields=array.append(this.fields,value)
+        this.changed()
+        return true
+    }
+    public func replaceField(index,value) {
+        if index<0 or index*3+2>=#this.fields { return false }
+        this.fields[index*3+2]=value
+        this.changed()
+        return true
+    }
 }
-class Document extends Resource {
-    title=""
-    revision=0
-    visible=true
-    init(name) { super(name) }
+class String extends Value {
+    init(text) {
+        super("","String")
+        this.edit(text)
+    }
 }
 func graphType(kind) {
-    return kind=="ArchivedRecord" or kind=="AppRecord" or kind=="Resource" or kind=="Document"
+    return kind=="ArchivedRecord" or kind=="Value" or kind=="String" or kind=="Resource"
 }
 func instantiate(kind,name,input) {
+    // K19 tags are accepted only at the disk boundary.
+    if kind=="Document" { kind="Object" }
+    if kind=="AppRecord" { kind="String" }
     obj=null(Resource)
     if kind=="Resource" { obj=new Resource(name) }
     else if kind=="User" {
-        // Only the retired two-scalar format is accepted.
         if input.get()!="2" { throw "invalid archived record" }
         data=array.fill(6,"")
         for (i=0;i<6;i++) { data[i]=input.get() }
         if data[1]!="number" or data[4]!="number" { throw "invalid archived field" }
         obj=new ArchivedRecord(name,kind,data)
+        return obj
     }
-    else if kind=="AppRecord" { obj=new AppRecord(name) }
-    else if kind=="Document" { obj=new Document(name) }
+    else if kind=="String" {
+        obj=new String("")
+        obj.bindLabel(name)
+    }
+    else if kind=="Object" { obj=new Value(name,kind) }
     else { throw "unknown graph class" }
+    n=number(input.get())
+    if n<0 or n>64 or math.floor(n)!=n { throw "invalid field count" }
+    for (i=0;i<n;i++) {
+        field=input.get()
+        fieldType=input.get()
+        value=input.get()
+        if not obj.defineField(field,fieldType,value) { throw "invalid field" }
+    }
     return obj
 }
 func writeFields(out,obj) {
-    if obj.type()=="ArchivedRecord" {
-        out.put("2")
-        for part in obj.archivedFields() { out.put(part) }
-        return
-    }
-    fields=obj.reflectFields()
-    types=obj.reflectTypes()
-    out.put(string(#fields))
-    for (i=0;i<#fields;i++) {
-        name=fields[i]
-        kind=types[i]
-        out.put(name)
-        out.put(kind)
-        if kind=="number" { out.put(string(obj.reflectGet(name,0))) }
-        else if kind=="boolean" { out.put(string(number(obj.reflectGet(name,false)))) }
-        else if kind=="string" { out.put(obj.reflectGet(name,"")) }
-        else { throw "use graph links for references" }
-    }
-}
-func restoreFields(input,obj) {
-    n=number(input.get())
-    assert(n==#obj.reflectFields())
-    for (i=0;i<n;i++) {
-        name=input.get()
-        kind=input.get()
-        value=input.get()
-        if kind=="number" { assert(obj.reflectSet(name,number(value))) }
-        else if kind=="boolean" { assert(obj.reflectSet(name,value=="1")) }
-        else if kind=="string" { assert(obj.reflectSet(name,value)) }
-        else { throw "incompatible graph field" }
-    }
+    fields=obj.diskFields()
+    out.put(string(#fields/3))
+    for part in fields { out.put(part) }
 }

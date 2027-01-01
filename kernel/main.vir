@@ -1,3 +1,4 @@
+import "inspection.vir"
 import "board.vir"
 import "power.vir"
 import "schema.vir"

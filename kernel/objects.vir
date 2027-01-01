@@ -33,8 +33,44 @@ class Resource {
     }
     func related() { return this.targets }
 
+    // Only live EL0 selections retain a value. Paths and ACL edges do not.
+    private readers=0
+    private heldText=""
+    private heldCount=0
+    private heldFields=[""]
+    func retainValue() {
+        if this.readers==0 {
+            this.heldText=this.text()
+            this.heldCount=this.count()
+            this.heldFields=this.archivedFields()
+        }
+        this.readers++
+    }
+    func releaseValue() {
+        assert(this.readers>0)
+        this.readers--
+        if this.readers!=0 { return false }
+        this.heldText=""
+        this.heldFields=[""]
+        this.changed()
+        return true
+    }
+    func diskText() {
+        if this.readers>0 { return this.heldText }
+        return this.text()
+    }
+    func diskCount() {
+        if this.readers>0 { return this.heldCount }
+        return this.count()
+    }
+    func diskFields() {
+        if this.readers>0 { return this.heldFields }
+        return this.archivedFields()
+    }
     public func storedType() { return this.type() }
     public func archivedFields() { return array.fill(0,"") }
+    public func defineField(name,kind,value) { return false }
+    public func replaceField(index,value) { return false }
     public func persistentActor() { return true }
     private epoch=new Epoch()
     func observe(clock) { this.epoch=clock }
@@ -53,6 +89,10 @@ class Resource {
     func bump() { this.counter++; this.changed(); return this.counter }
     private children=array.empty(Resource)
     init(name) { this.label=name }
+    func bindLabel(name) {
+        assert(this.stable==0 and this.label=="")
+        this.label=name
+    }
     public func name() { return this.label }
     func link(child) { this.children=array.append(this.children,child); this.changed() }
     public func child(index) { return this.children[index] }

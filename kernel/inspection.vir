@@ -1,31 +1,33 @@
 import "schema.vir"
 
-// Public scalar fields only. Never pass an unchecked EL0 name to reflection.
 func describeField(obj,index) {
     if index==0 { return "text:string" }
-    names=obj.reflectFields()
-    kinds=obj.reflectTypes()
-    if index<1 or index>#names { throw "no field" }
-    return names[index-1]+":"+kinds[index-1]
+    fields=obj.archivedFields()
+    if index<1 or index>#fields/3 { throw "no field" }
+    i=(index-1)*3
+    return fields[i]+":"+fields[i+1]
 }
-func fieldKind(obj,name) {
-    names=obj.reflectFields()
-    kinds=obj.reflectTypes()
-    for (i=0;i<#names;i++) {
-        if names[i]==name { return kinds[i] }
-    }
+func fieldOffset(fields,name) {
+    for (i=0;i<#fields;i+=3) { if fields[i]==name { return i } }
     throw "no field"
 }
 func readField(obj,name) {
     if name=="text" { return obj.text() }
-    kind=fieldKind(obj,name)
-    if kind=="string" { return obj.reflectGet(name,"") }
-    if kind=="number" { return string(obj.reflectGet(name,0)) }
-    if kind=="boolean" {
-        if obj.reflectGet(name,false) { return "true" }
+    fields=obj.archivedFields()
+    i=fieldOffset(fields,name)
+    if fields[i+1]=="boolean" {
+        if fields[i+2]=="1" { return "true" }
         return "false"
     }
-    throw "unsupported field"
+    return fields[i+2]
+}
+func addField(obj,descriptor) {
+    parts=string.split(descriptor,":")
+    if #parts!=2 { return 0 }
+    value="0"
+    if parts[1]=="string" { value="" }
+    if obj.defineField(parts[0],parts[1],value) { return 1 }
+    return 0
 }
 // Parse bounded signed decimal input without a machine-width conversion.
 func fieldInteger(value) {
@@ -48,17 +50,17 @@ func writeField(obj,request) {
     name=string.slice(request,0,pos)
     value=string.slice(request,pos+1,#request)
     if name=="text" { obj.edit(value); return 1 }
-    kind=fieldKind(obj,name)
-    ok=false
-    if kind=="string" { ok=obj.reflectSet(name,value) }
-    else if kind=="number" { ok=obj.reflectSet(name,fieldInteger(value)) }
+    fields=obj.archivedFields()
+    i=fieldOffset(fields,name)
+    kind=fields[i+1]
+    if kind=="number" { value=string(fieldInteger(value)) }
     else if kind=="boolean" {
         if value!="true" and value!="false" { return 0 }
-        ok=obj.reflectSet(name,value=="true")
+        if value=="true" { value="1" }
+        else { value="0" }
     }
-    if not ok { return 0 }
-    obj.changed()
-    return 1
+    if obj.replaceField(i/3,value) { return 1 }
+    return 0
 }
 func describeMethod(index) {
     if index==0 { return "public name" }

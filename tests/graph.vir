@@ -1,11 +1,13 @@
 if not Persistent.has("Home") {
-    home=new Document("home") at Persistent.Home
+    home=new Value("home","Object") at Persistent.Home
     archived=new ArchivedRecord("old","User",["startupSlot","number","9","accent","number","5"])
     Persistent.publish("Users.old",archived)
     home.edit("维瑞尔")
-    home.title="更新后的文档"
-    home.visible=false
-    home.revision=2 ** 91 / 3
+    greeting=new String("你好𝄞") at Persistent.Welcome
+    assert(greeting.text()=="你好𝄞")
+    assert(home.defineField("title","string","更新后的文档"))
+    assert(home.defineField("visible","boolean","0"))
+    assert(home.defineField("revision","number",string(2 ** 91 / 3)))
     home.bump()
     sub=registry.create("shared")
     home.link(sub)
@@ -18,8 +20,8 @@ if not Persistent.has("Home") {
     }
     assert(registry.policy(sub).set(root,home,1))
     assert(registry.policy(sub).transfer(root,sub))
-    memo=new Document("memo") at Persistent.Work.Notes.First
-    memo.title="多级路径"
+    memo=new Value("memo","Object") at Persistent.Work.Notes.First
+    assert(memo.defineField("title","string","多级路径"))
     // A retiring owner may previously have given the system read access.
     // Keeping that grant would make the restored owner its own grantee.
     temporaryOwner=registry.create("temporary owner")
@@ -41,7 +43,7 @@ if not Persistent.has("Home") {
 }
 current=tree.lookup(root,"Persistent.Home")
 assert(tree.lookup(root,"Persistent.Work.Notes.Second")==current)
-assert(tree.lookup(root,"Persistent.Work.Notes.First").reflectGet("title","")=="多级路径")
+assert(readField(tree.lookup(root,"Persistent.Work.Notes.First"),"title")=="多级路径")
 recoveredMemo=tree.lookup(root,"Persistent.Work.Notes.First")
 assert(registry.policy(recoveredMemo).holder()==root)
 assert(#registry.policy(recoveredMemo).accessList()==0)
@@ -56,12 +58,15 @@ assert(registry.policy(current.child(0)).allows(current.child(0),3))
 assert(current.text()=="维瑞尔" and current.count()==1)
 io.println(current.identity())
 assert(current.child(0).child(70).text()=="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
-assert(current.type()=="Document")
-assert(current.reflectGet("title","")=="更新后的文档")
-assert(current.reflectGet("revision",0)==2 ** 91 / 3)
-assert(not current.reflectGet("visible",true))
+assert(current.storedType()=="Object")
+assert(readField(current,"title")=="更新后的文档")
+assert(number(readField(current,"revision"))==2 ** 91 / 3)
+assert(readField(current,"visible")=="false")
 savedProfile=Persistent.entry("Users.old")
 assert(savedProfile.type()=="ArchivedRecord")
 assert(savedProfile.storedType()=="User")
 assert(savedProfile.archivedFields()[2]=="9")
 assert(savedProfile.archivedFields()[5]=="5")
+assert(Persistent.entry("Welcome").text()=="你好𝄞")
+assert(Persistent.entry("Welcome").type()=="String")
+assert(Persistent.entry("Welcome").name()=="Welcome")
