@@ -11,6 +11,14 @@
 #define ENDPOINT(s) WORD(CONTEXT(s)+976)
 #define WORD(at) (*(volatile U *)(at))
 static void invalidate(void) {
+    // Destruction, permission revocation and shared topology changes must
+    // invalidate every participating CPU before pages can be reused.
+    __asm__ volatile("dsb ishst; tlbi vmalle1is; dsb ish; isb" ::: "memory");
+}
+static void publishFaultPage(void) {
+    // Only publishes a formerly invalid leaf while all other CPU contexts
+    // are stopped. enter.S invalidates the local TLB on every resume, so a
+    // fresh mapping needs no broadcast to sleeping secondary CPUs.
     __asm__ volatile("dsb ishst; tlbi vmalle1; dsb ish; isb" ::: "memory");
 }
 #include "boot.h"

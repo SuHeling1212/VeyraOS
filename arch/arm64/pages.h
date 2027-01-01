@@ -10,6 +10,23 @@
 #define PRIVATE(s) WORD(CONTEXT(s)+904)
 _Static_assert(0x45590000UL+64*EXTENTS <= POOL_BASE,"page metadata overlap");
 
+// Snapshot of the physical pool, only after all EL0 batches are joined.
+// Reserved kernel bytes are intentionally excluded; whole-block allocations
+// count as 512 pages and split blocks count their live bits.
+U virel_u64_0_poolUsed(void) {
+    U total=0;
+    for(U i=0;i<EXTENTS;i++) {
+        if(EXTENT_OWNER(i)==SPLIT) {
+            for(U w=0;w<8;w++) {
+                U bits=USED(i,w);
+                while(bits) { total++; bits&=bits-1; }
+            }
+        } else if(EXTENT_OWNER(i)) total+=512;
+    }
+    return total;
+}
+U virel_u64_0_poolCapacity(void) { return EXTENTS*512; }
+
 static U takePage(void) {
     U freeBlock=EXTENTS;
     for(U i=0;i<EXTENTS;i++) {
@@ -38,18 +55,22 @@ static void dropPage(U addr) {
     for(U w=0;w<8;w++) if(USED(i,w)) return;
     EXTENT_OWNER(i)=0;
 }
-// Short contiguous runs for the PCB and device rings. Never cross an extent.
+// Short contiguous runs for the PCB and device rings. A bitmap word
+// boundary is not a physical boundary. Never cross a 2 MiB extent.
 static U runPages(U n) {
+    if(!n || n>=64) return 0;
     U mask=(1UL<<n)-1;
     for(U pass=0;pass<2;pass++) for(U i=0;i<EXTENTS;i++) {
         if(EXTENT_OWNER(i)!=(pass?0:SPLIT)) continue;
         for(U w=0;w<8;w++) {
             U bits=~USED(i,w),starts=bits;
-            for(U k=1;k<n;k++) starts&=bits>>k;
+            U following=w<7 ? ~USED(i,w+1) : 0;
+            for(U k=1;k<n;k++) starts&=(bits>>k)|(following<<(64-k));
             if(!starts) continue;
             U b=__builtin_ctzl(starts),base=POOL+i*BLOCK+(64*w+b)*4096;
             EXTENT_OWNER(i)=SPLIT;
             USED(i,w)|=mask<<b;
+            if(b+n>64) USED(i,w+1)|=mask>>(64-b);
             clearWords(base,n*4096);
             return base;
         }

@@ -2,6 +2,12 @@ import "objects.vir"
 class Memory extends Resource {
     init() { super("memory") }
     public func persistentActor() { return false }
+    public func archivedFields() {
+        if this.type()!="Memory" { return array.fill(0,"") }
+        used=native.poolUsed()
+        capacity=native.poolCapacity()
+        return ["usedPages","number",string(used),"capacityPages","number",string(capacity),"freePages","number",string(capacity-used)]
+    }
 }
 class Frame extends Memory {
     private handle=0

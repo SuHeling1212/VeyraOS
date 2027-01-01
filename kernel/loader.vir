@@ -204,6 +204,9 @@ class Process extends Resource {
 class Thread extends Resource {
     public func persistentActor() { return false }
     lane=0
+    // Intrusive scheduler links; completed children retain only join state.
+    runNext=null(Thread)
+    runPrev=null(Thread)
     job=null(Process)
     selection=new Selection()
     context=0
@@ -272,25 +275,53 @@ class Thread extends Resource {
 }
 // EL1 owns queue mutations. Each dispatch round visits any thread at most once.
 class RunQueue {
-    private items=array.empty(Thread)
-    private cursor=0
+    private head=null(Thread)
+    private cursor=null(Thread)
+    private count=0
     private left=0
     delay=10
-    func size() { return #this.items }
-    func add(t) { this.items=array.append(this.items,t) }
-    func remove(t) {
-        pos=array.indexOf(this.items,t)
-        assert(pos>=0)
-        this.items=array.remove(this.items,pos)
-        if pos<this.cursor { this.cursor-- }
+    func size() { return this.count }
+    func add(t) {
+        assert(not t.runNext.exists() and not t.runPrev.exists())
+        if this.head.exists() {
+            tail=this.head.runPrev
+            t.runNext=this.head
+            t.runPrev=tail
+            tail.runNext=t
+            this.head.runPrev=t
+        } else {
+            t.runNext=t
+            t.runPrev=t
+            this.head=t
+            this.cursor=t
+        }
+        this.count++
     }
-    func beginRound() { this.left=#this.items; this.delay=10 }
+    func remove(t) {
+        assert(t.runNext.exists() and t.runPrev.exists() and this.count>0)
+        if this.count==1 {
+            assert(this.head==t and t.runNext==t and t.runPrev==t)
+            this.head=null(Thread)
+            this.cursor=null(Thread)
+        } else {
+            next=t.runNext
+            prev=t.runPrev
+            prev.runNext=next
+            next.runPrev=prev
+            if this.head==t { this.head=next }
+            if this.cursor==t { this.cursor=next }
+        }
+        t.runNext=null(Thread)
+        t.runPrev=null(Thread)
+        this.count--
+    }
+    func beginRound() { this.left=this.count; this.delay=10 }
     func take(devices,console,foreground) {
         while this.left>0 {
             this.left--
-            if this.cursor>=#this.items { this.cursor=0 }
-            candidate=this.items[this.cursor]
-            this.cursor++
+            assert(this.cursor.exists())
+            candidate=this.cursor
+            this.cursor=candidate.runNext
             if candidate.runnable(devices,console,foreground) { return candidate }
             if not candidate.job.paused and candidate.wake!=0 {
                 remaining=candidate.wake-native.clockMillis()
@@ -493,7 +524,7 @@ class Jobs {
     private func forget(t) {
         pos=array.indexOf(this.threads,t)
         this.threads=array.remove(this.threads,pos)
-        this.lanes[t.lane].remove(t)
+        if t.runNext.exists() { this.lanes[t.lane].remove(t) }
         assert(this.tree.unlink(this.registry.root(),t.job,"t"+string(t.context)))
         assert(this.registry.retire(this.registry.root(),t))
     }
@@ -522,6 +553,8 @@ class Jobs {
     private func exited(t,event,space) {
         this.dropSelection(t,space)
         assert(native.taskRelease(t.context)==1)
+        // Completed threads must not contribute to runnable load or be polled.
+        this.lanes[t.lane].remove(t)
         t.result=1
         if event!=0 { t.result=2 }
         consumed=false

@@ -2,16 +2,22 @@
 // and yield. They remain suspended until the allocator refuses another child.
 extern U virel_i64_2_resume(U,U);
 U virel_u64_0_usedPages(void) {
-    U n=(POOL_BASE-0x40000000UL)/4096;
-    for(U i=0;i<EXTENTS;i++) {
-        if(EXTENT_OWNER(i)==SPLIT) {
-            for(U j=0;j<8;j++) {
-                U bits=USED(i,j);
-                while(bits) { n++; bits&=bits-1; }
-            }
-        } else if(EXTENT_OWNER(i)) n+=512;
+    return (POOL_BASE-0x40000000UL)/4096+virel_u64_0_poolUsed();
+}
+// A four-page context must fit even when its run crosses a bitmap word.
+// This test runs before allocating any pressure-test task, using the real pool.
+U virel_u64_0_crossWordRun(void) {
+    U base=virel_u64_0_usedPages(),pages[61],count=0,ok=1;
+    while(count<61) {
+        U p=takePage();
+        if(!p) { ok=0; break; }
+        pages[count++]=p;
     }
-    return n;
+    U run=count==61 ? runPages(4) : 0;
+    if(!run || run!=pages[0]+61*4096) ok=0;
+    if(run) freeRun(run,4);
+    while(count) dropPage(pages[--count]);
+    return ok && virel_u64_0_usedPages()==base;
 }
 U virel_u64_1_pressure(U threads) {
     U base=virel_u64_0_usedPages(),parent=createTask(0),root=taskSlot(parent);

@@ -204,7 +204,7 @@ U virel_u64_1_pageFault(U task) {
                   (l2>=65 && l2<96 && WORD(SLOT(owner)+8*l2))) {
             if(!runtimePage(owner,l2,n)) return 0;
         } else goto sparse;
-        invalidate();
+        publishFaultPage();
         WORD(ctx+288)=0;
         return 1;
     }

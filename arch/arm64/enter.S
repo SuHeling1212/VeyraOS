@@ -61,6 +61,17 @@ virel_i64_2_resume:
     cbz x1,.Lbad
     lsr x2,x1,#31
     cbnz x2,.Lbad
+    // Same validated direct-mapped cache used by the C task lookup.
+    // CPU0 does not mutate it while any dispatched context is running.
+    mov x2,#0x45410000
+    and x3,x0,#4095
+    ldr x2,[x2,x3,lsl #3]
+    cbz x2,.Lslow
+    add x4,x2,#8192
+    ldr x5,[x4,#296]
+    cmp x0,x5
+    b.eq .Lenter
+.Lslow:
     mov x2,#ACTIVE_HEAD
     ldr x2,[x2]
 .Lfind:
