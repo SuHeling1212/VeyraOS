@@ -1,0 +1,82 @@
+import "store.vir"
+import "schema.vir"
+
+// Durable, root-only application definitions. The executable Binary remains
+// in its installation partition. Runtime OIDs are never written to this store.
+class CatalogItem {
+    label=""
+    slot=0
+    installation=0
+    init(label,index,installation) {
+        this.label=label
+        this.slot=index
+        this.installation=installation
+    }
+}
+func validApplicationLabel(label) {
+    if #label==0 or #label>64 or string.contains(label,".") or string.contains(label," ") or string.indexOf(label,"launch")==0 { return false }
+    for b in string.encode(label) { if b<32 or b==127 { return false } }
+    return true
+}
+class ApplicationCatalog {
+    private entries=array.empty(CatalogItem)
+    private names={}
+    private generation=0
+    init() {
+        blank=true
+        for bank in [0,1] {
+            if native.catalogIO(0,bank)!=1 { throw "catalog read failed" }
+            candidate=native.diskCheck()
+            if native.diskBlank()==0 { blank=false }
+            if candidate>this.generation and candidate%2==bank { this.generation=candidate }
+        }
+        if this.generation==0 {
+            if not blank { throw "invalid application catalog banks" }
+            return
+        }
+        if native.catalogIO(0,this.generation%2)!=1 or native.diskCheck()!=this.generation { throw "catalog changed" }
+        input=new Stream()
+        input.limit=native.diskEnd()
+        if input.get()!="VeyraCatalog1" { throw "invalid application catalog" }
+        count=fieldInteger(input.get())
+        if count<0 or count>input.limit/8 { throw "invalid catalog count" }
+        for (i=0;i<count;i++) {
+            label=input.get()
+            slot=fieldInteger(input.get())
+            expected=fieldInteger(input.get())
+            if not this.valid(label,slot,expected) { throw "invalid catalog entry" }
+            item=new CatalogItem(label,slot,expected)
+            this.names[label]=#this.entries
+            this.entries=array.append(this.entries,item)
+        }
+        if input.pos!=input.limit { throw "unexpected catalog trailer" }
+    }
+    private func valid(label,slot,installation) {
+        return validApplicationLabel(label) and slot>=0 and slot<=65535 and math.floor(slot)==slot and installation>0 and installation<=18446744073709551615 and math.floor(installation)==installation and not map.contains(this.names,label)
+    }
+    func items() { return this.entries }
+    func add(label,slot,installation) {
+        if not this.valid(label,slot,installation) { return false }
+        item=new CatalogItem(label,slot,installation)
+        nextEntries=array.append(this.entries,item)
+        nextNames=this.names
+        nextNames[label]=#this.entries
+        output=new Stream()
+        output.limit=122880
+        output.put("VeyraCatalog1")
+        output.put(string(#nextEntries))
+        for item in nextEntries {
+            output.put(item.label)
+            output.put(string(item.slot))
+            output.put(string(item.installation))
+        }
+        next=this.generation+1
+        if native.diskSeal(next,output.pos)!=1 or native.catalogIO(1,next%2)!=1 { throw "catalog commit failed" }
+        // The durable header is committed. Only prepared references and
+        // small scalar state are assigned from here on.
+        this.entries=nextEntries
+        this.names=nextNames
+        this.generation=next
+        return true
+    }
+}

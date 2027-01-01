@@ -3,6 +3,10 @@ set -eu
 cd "$(dirname "$0")"
 mkdir -p build
 ram=${VEYRA_RAM_MIB:-512}
+# Both modes pass the complete acceptance matrix; automatic physical page
+# management is the default, with the fixed legacy heap available explicitly.
+el1_heap=${VEYRA_EL1_HEAP:-1}
+case "$el1_heap" in 0|1) ;; *) echo "expected VEYRA_EL1_HEAP=0 or 1" >&2; exit 2;; esac
 case "$ram" in *[!0-9]*|0*) exit 2;; esac
 test "$ram" -ge 320 && test "$ram" -le 1024 && test $((ram%2)) = 0 || exit 2
 "${VIRELC:-../repo/virelc}" --target arm64-el0 tasks/client.vir -o build/probe.bin
@@ -11,7 +15,7 @@ aarch64-linux-gnu-gcc -DVEYRA_RAM_MIB="$ram" -c arch/arm64/boot.S -o build/boot.
 pressure_flag=
 if test "${VEYRA_PRESSURE:-0}" = 1; then pressure_flag=-DTEST_PRESSURE; fi
 heap_flag=
-if test "${VEYRA_EL1_HEAP:-0}" = 1; then heap_flag=-DVEYRA_EL1_HEAP; fi
+if test "$el1_heap" = 1; then heap_flag=-DVEYRA_EL1_HEAP; fi
 reserve_flag=
 if test "${VEYRA_TEST_KERNEL_HEAP:-0}" = 1; then reserve_flag=-DTEST_KERNEL_RESERVE; fi
 aarch64-linux-gnu-gcc ${reserve_flag:-} ${heap_flag:-} ${pressure_flag:-} -DVEYRA_RAM_MIB="$ram" -c -O2 -ffreestanding -mgeneral-regs-only -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector drivers/virt.c -o build/virt.o
@@ -29,7 +33,7 @@ if test "${VEYRA_TEST_KERNEL_HEAP:-0}" = 1; then
     entry=build/check/main.vir
 fi
 if test "${VEYRA_TEST_LAUNCH_OOM:-0}" = 1; then
-    test "${VEYRA_EL1_HEAP:-0}" = 1
+    test "$el1_heap" = 1
     mkdir -p build/check
     cp kernel/*.vir build/check/
     python3 tests/launch_oom_inject.py build/check/loader.vir
@@ -37,7 +41,7 @@ if test "${VEYRA_TEST_LAUNCH_OOM:-0}" = 1; then
     entry=build/check/main.vir
 fi
 if test "${VEYRA_TEST_RETIRE_OOM:-0}" = 1; then
-    test "${VEYRA_EL1_HEAP:-0}" = 1
+    test "$el1_heap" = 1
     mkdir -p build/check
     cp kernel/*.vir build/check/
     python3 tests/retire_oom_inject.py build/check/objects.vir
@@ -45,7 +49,7 @@ if test "${VEYRA_TEST_RETIRE_OOM:-0}" = 1; then
     entry=build/check/main.vir
 fi
 if test "${VEYRA_TEST_EXIT_OOM:-0}" = 1; then
-    test "${VEYRA_EL1_HEAP:-0}" = 1
+    test "$el1_heap" = 1
     mkdir -p build/check
     cp kernel/*.vir build/check/
     python3 tests/exit_oom_inject.py build/check/loader.vir
@@ -97,6 +101,6 @@ if test -n "${VEYRA_INIT_SLOT:-}${VEYRA_INIT_GRANTS:-}" || test "${VEYRA_INIT_FO
 fi
 set -- --target arm64-virt-runtime "$entry" -o build/veyra.elf --native-object build/virt.o --native-object build/enter.o --native-object build/boot.o --mmu off --allow-hardware uart0 --opt-level "${OPT:-2}"
 if test "${VEYRA_TEST_PANIC:-0}" = 1; then set -- "$@" --native-object build/panic.o; fi
-if test "${VEYRA_EL1_HEAP:-0}" = 1; then set -- "$@" --kernel-heap on; fi
+if test "$el1_heap" = 1; then set -- "$@" --kernel-heap on; fi
 "${VIRELC:-../repo/virelc}" "$@"
 echo "$ram" >build/ram-mib

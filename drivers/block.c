@@ -167,6 +167,27 @@ U virel_u64_2_graphIO(U write,U bank) {
     if(!write) return 1;
     return transfer(4,0) && transfer(1,first) && transfer(4,0);
 }
+// Reserved blocks 4..63: redundant application-definition catalog, separate
+// from Store (0..1), root descriptors (2..3), graph (64..127) and code slots.
+#define CATALOG_BLOCKS 30UL
+#define CATALOG_CAP (CATALOG_BLOCKS*4096)
+U virel_u64_0_catalogAvailable(void) { return virel_u64_0_graphAvailable(); }
+U virel_u64_2_catalogIO(U write,U bank) {
+    if(bank>1||write>1||!virel_u64_0_catalogAvailable()) return 0;
+    U first=4+bank*CATALOG_BLOCKS;
+    if(!write) {
+        if(!transfer(0,first)) return 0;
+        U end=MEM(W,DATA+8);
+        if(end>CATALOG_CAP) { MEM(W,DATA+8)=0xffffffffu; return 1; }
+        for(U i=4096;i<end;i+=4096) if(!block(0,first+i/4096,i)) return 0;
+        return 1;
+    }
+    U end=MEM(W,DATA+8);
+    if(end<16||end>CATALOG_CAP||!virel_u64_0_diskCheck()) return 0;
+    for(U i=4096;i<end;i+=4096) if(!block(1,first+i/4096,i)) return 0;
+    // Publish on disk only after every payload block is durable.
+    return transfer(4,0)&&transfer(1,first)&&transfer(4,0);
+}
 U virel_u64_0_graphCRC(void) { return MEM(W,DATA+12); }
 U virel_u64_2_diskIO(U op,U bank) {
     // Blocks 2 and 3 hold redundant root descriptors on full-size disks.

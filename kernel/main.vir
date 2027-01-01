@@ -6,6 +6,7 @@ import "power.vir"
 import "schema.vir"
 import "graph.vir"
 import "loader.vir"
+import "catalog.vir"
 import "store.vir"
 import "drivers.vir"
 import "scheduler.vir"
@@ -272,7 +273,12 @@ assert(readField(tree.lookup(root,".classes.Execution"),"base")==".")
 assert(readField(tree.lookup(root,".classes.System"),"base")==".")
 assert(readField(tree.lookup(root,".classes.Terminal"),"base")==".")
 checkData(registry,root)
-jobs=new Jobs(registry,tree,processes,apps)
+applicationCatalog=null(ApplicationCatalog)
+if storageReady and native.catalogAvailable()==1 {
+    try { applicationCatalog=new ApplicationCatalog() }
+    catch failure { io.println("application catalog recovery") }
+}
+jobs=new Jobs(registry,tree,processes,apps,applicationCatalog)
 terminals=registry.create("terminals")
 assert(tree.bind(root,root,"terminals",terminals))
 sessions=[new Terminal("primary"),new Terminal("secondary")]

@@ -5,6 +5,7 @@ import "inspection.vir"
 import "objects.vir"
 import "graph.vir"
 import "drivers.vir"
+import "catalog.vir"
 
 // Console jobs use disk slots. Nested instances have a parent-local port.
 class Completion { status=0 }
@@ -388,14 +389,16 @@ class Jobs {
     private namedApps=array.empty(Application)
     private appIndex={}
     private apps=null(.)
+    private catalog=null(ApplicationCatalog)
     private registry=null(Registry)
     private tree=null(ObjectTree)
     private processes=null(.)
-    init(registry,tree,processes,apps) {
+    init(registry,tree,processes,apps,catalog) {
         this.registry=registry
         this.tree=tree
         this.processes=processes
         this.apps=apps
+        this.catalog=catalog
         width=native.schedulerWidth()
         for (core=0;core<width;core++) {
             this.lanes=array.append(this.lanes,new RunQueue())
@@ -405,6 +408,11 @@ class Jobs {
         if width>1 { budget=4*width }
         for (i=0;i<budget;i++) { this.dispatch=array.append(this.dispatch,new DispatchSlot()) }
         for (i=0;i<10;i++) { this.application(i) }
+        if catalog.exists() {
+            for item in catalog.items() {
+                if this.registerNamed(registry.root(),item.label,item.slot,item.installation,false)==0 { throw "application catalog mount failed" }
+            }
+        }
     }
     private func application(i) {
         key=string(i)
@@ -437,9 +445,12 @@ class Jobs {
         return this.executables[this.appIndex[key]]
     }
     func installName(admin,label,index,installation) {
-        if admin!=this.registry.root() or #label==0 or #label>64 or string.contains(label,".") { return 0 }
-        if index<0 or index>65535 or math.floor(index)!=index or installation<=0 { return 0 }
-        if string.indexOf(label,"launch")==0 { return 0 }
+        if admin!=this.registry.root() or not this.catalog.exists() { return 0 }
+        return this.registerNamed(admin,label,index,installation,true)
+    }
+    private func registerNamed(admin,label,index,installation,persist) {
+        if admin!=this.registry.root() or not validApplicationLabel(label) { return 0 }
+        if index<0 or index>65535 or math.floor(index)!=index or installation<=0 or installation>18446744073709551615 or math.floor(installation)!=installation { return 0 }
         if this.tree.relative(admin,this.apps,label).exists() { return 0 }
         entries=this.registry.launchEntries()
         positions=this.registry.launchPositions()
@@ -456,6 +467,9 @@ class Jobs {
             assert(this.tree.bind(admin,app,"code",image))
             oid=this.registry.id(app)
             nextNamedApps=array.append(this.namedApps,app)
+            // All volatile allocations precede persistence. After the durable
+            // commit only publish the prepared application list and ID.
+            if persist and not this.catalog.add(label,index,installation) { throw "catalog duplicate" }
             this.namedApps=nextNamedApps
             return oid
         } catch failure {
