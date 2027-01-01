@@ -33,8 +33,7 @@ U virel_u64_0_frameAlloc(void) {
     FRAME_ID(i)=(++GENERATION<<13)|i;
     return FRAME_ID(i);
 }
-U virel_u64_3_frameMap(U task,U n,U id) {
-    U slot=taskSlot(task),i=frameIndex(id);
+static U attachFrame(U slot,U n,U i) {
     if(!slot||!n||n>256||i==FRAME_COUNT||GRANT(slot,n)) return 0;
     FRAME_KEY(slot,n)=i;
     U k=FRAME_NODE(slot,n),head=FRAME_FIRST(i);
@@ -43,6 +42,10 @@ U virel_u64_3_frameMap(U task,U n,U id) {
     if(head) FRAME_PREV(head)=k;
     FRAME_FIRST(i)=k;
     GRANT(slot,n)=descriptor(i);
+    return 1;
+}
+U virel_u64_3_frameMap(U task,U n,U id) {
+    if(!attachFrame(taskSlot(task),n,frameIndex(id))) return 0;
     invalidate();
     return 1;
 }
@@ -83,4 +86,77 @@ U virel_u64_3_frameRevoke(U task,U n,U id) {
     detachPage(s,n);
     invalidate();
     return 1;
+}
+
+
+// One owned off-screen pixel surface per process leader. Frames come from
+// the ordinary physical pool; no storage is reserved per process. The caller
+// receives a contiguous range of otherwise-unused shared-page slots.
+// 64 bits per pixel in the EL0 Shared ABI, low 24 bits are RGB.
+#define SURFACE_MAX_W 320UL
+#define SURFACE_MAX_H 200UL
+#define SURFACE_BASE(s) WORD(CONTEXT(s)+1120)
+#define SURFACE_W(s) WORD(CONTEXT(s)+1128)
+#define SURFACE_H(s) WORD(CONTEXT(s)+1136)
+#define SURFACE_COUNT(s) WORD(CONTEXT(s)+1144)
+_Static_assert((SURFACE_MAX_W*SURFACE_MAX_H+511)/512<=128,"surface frame staging budget");
+static U surfaceSlot(U task) {
+    U s=taskSlot(task);
+    return s&&!WORD(CONTEXT(s)+872)?s:0;
+}
+U virel_u64_3_surfaceOpen(U task,U width,U height) {
+    U s=surfaceSlot(task);
+    if(!s||SURFACE_COUNT(s)||!width||width>SURFACE_MAX_W||!height||height>SURFACE_MAX_H) return 0;
+    U count=(width*height+511)/512,first=0,run=0;
+    // Keep the three existing message/network control slots available.
+    for(U n=4;n<=256;n++) {
+        if(GRANT(s,n)) { run=0; continue; }
+        if(!run) first=n;
+        if(++run==count) break;
+    }
+    if(run!=count) return 0;
+    U ids[128],n=0;
+    for(;n<count;n++) {
+        U id=virel_u64_0_frameAlloc();
+        if(!id) break;
+        if(!attachFrame(s,first+n,frameIndex(id))) {
+            virel_u64_1_frameFree(id); break;
+        }
+        ids[n]=id;
+    }
+    if(n!=count) {
+        // Remove all prepared mappings before giving a single page back.
+        for(U i=0;i<n;i++) detachPage(s,first+i);
+        if(n) invalidate();
+        for(U i=0;i<n;i++) virel_u64_1_frameFree(ids[i]);
+        return 0;
+    }
+    SURFACE_BASE(s)=first;
+    SURFACE_COUNT(s)=count;
+    SURFACE_W(s)=width;
+    SURFACE_H(s)=height;
+    invalidate();
+    return first;
+}
+U virel_u64_1_surfaceClose(U task) {
+    U s=surfaceSlot(task);
+    if(!s) return 0;
+    U count=SURFACE_COUNT(s),first=SURFACE_BASE(s);
+    if(!count) return 1; // idempotent cleanup
+    U ids[128];
+    if(count>128||first<4||first+count>257) return 0;
+    for(U i=0;i<count;i++) {
+        U slot=first+i,index=FRAME_KEY(s,slot);
+        if(!GRANT(s,slot)||index>=FRAME_COUNT||!FRAME_ID(index)||GRANT(s,slot)!=descriptor(index)) return 0;
+        ids[i]=FRAME_ID(index);
+    }
+    for(U i=0;i<count;i++) detachPage(s,first+i);
+    invalidate();
+    for(U i=0;i<count;i++) virel_u64_1_frameFree(ids[i]);
+    SURFACE_BASE(s)=SURFACE_COUNT(s)=SURFACE_W(s)=SURFACE_H(s)=0;
+    return 1;
+}
+U virel_u64_1_surfaceBase(U task) {
+    U s=surfaceSlot(task);
+    return s?SURFACE_BASE(s):0;
 }

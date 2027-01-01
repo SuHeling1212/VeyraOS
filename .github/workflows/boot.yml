@@ -54,3 +54,4 @@ jobs:
         run: VIRELC=compiler/virelc VEYRA_CPUS=4 python3 tests/async_dispatch.py
       - if: matrix.opt == 2 && matrix.heap == 1
         run: VIRELC=compiler/virelc python3 tests/defaultheap.py
+      - run: VIRELC=compiler/virelc OPT=${{ matrix.opt }} python3 tests/surface_native.py

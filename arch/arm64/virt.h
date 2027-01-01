@@ -190,6 +190,8 @@ U virel_u64_1_taskRelease(U handle) {
     U slot=taskSlot(handle);
     if(!slot) return 0;
     if(WORD(CONTEXT(slot)+1016)) return 0;
+    // Surface frames must be freed, not merely detached from the dead task.
+    if(SURFACE_COUNT(slot)&&!virel_u64_1_surfaceClose(handle)) return 0;
     U root=WORD(CONTEXT(slot)+872);
     if(root) WORD(CONTEXT(root)+1016)--;
     if(root && WORD(CONTEXT(slot)+856)==SLOT(root)) {

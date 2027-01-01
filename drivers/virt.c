@@ -10,3 +10,7 @@
 #ifdef TEST_KERNEL_RESERVE
 #include "../tests/reserve.h"
 #endif
+
+#ifdef TEST_SURFACE
+#include "../tests/surface.h"
+#endif

@@ -4,8 +4,8 @@
 #define INPUT_PTR 0x45111000UL
 #define GPU_CTRL 0x45112000UL
 #define PIXELS 0x45120000UL
-#define VIEW_W 320
-#define VIEW_H 200
+#define VIEW_W SURFACE_MAX_W
+#define VIEW_H SURFACE_MAX_H
 _Static_assert(PIXELS+VIEW_W*VIEW_H*4<0x45200000UL,"scanout overlaps FDT");
 
 static int setupPeripheral(U dev,U queue) {
@@ -68,6 +68,28 @@ static int gpuRequest(U op) {
 U virel_u64_0_presentView(void) {
     return gpuRequest(0x105) && gpuRequest(0x104);
 }
+// Called only at a kernel quiescence point. Check every user pixel before
+// changing the scanout; never consume an arbitrary EL0 pointer.
+U virel_u64_1_surfacePresent(U task) {
+    U s=surfaceSlot(task);
+    if(!s||!AT(U,GPU_CTRL+768)||!SURFACE_COUNT(s)) return 0;
+    U w=SURFACE_W(s),h=SURFACE_H(s),first=SURFACE_BASE(s);
+    if(!w||w>VIEW_W||!h||h>VIEW_H||first<4||first+SURFACE_COUNT(s)>257||SURFACE_COUNT(s)!=(w*h+511)/512) return 0;
+    for(U offset=0;offset<w*h;) {
+        U page=messagePage(task,first+offset/512);
+        if(!page) return 0;
+        for(U n=0;n<512&&offset<w*h;n++,offset++)
+            if(WORD(page+8*n)>0xffffff) return 0;
+    }
+    clearWords(PIXELS,VIEW_W*VIEW_H*4);
+    for(U offset=0;offset<w*h;) {
+        U page=messagePage(task,first+offset/512);
+        for(U n=0;n<512&&offset<w*h;n++,offset++)
+            AT(W,PIXELS+4*((offset/w)*VIEW_W+offset%w))=(W)WORD(page+8*n);
+    }
+    return virel_u64_0_presentView();
+}
+
 U virel_u64_5_paintRect(U x,U y,U w,U h,U color) {
     if(x>=VIEW_W || y>=VIEW_H || w>VIEW_W-x || h>VIEW_H-y || color>0xffffff) return 0;
     for(U row=y;row<y+h;row++)

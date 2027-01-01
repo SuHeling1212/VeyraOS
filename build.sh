@@ -18,7 +18,9 @@ heap_flag=
 if test "$el1_heap" = 1; then heap_flag=-DVEYRA_EL1_HEAP; fi
 reserve_flag=
 if test "${VEYRA_TEST_KERNEL_HEAP:-0}" = 1; then reserve_flag=-DTEST_KERNEL_RESERVE; fi
-aarch64-linux-gnu-gcc ${reserve_flag:-} ${heap_flag:-} ${pressure_flag:-} -DVEYRA_RAM_MIB="$ram" -c -O2 -ffreestanding -mgeneral-regs-only -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector drivers/virt.c -o build/virt.o
+surface_flag=
+if test "${VEYRA_TEST_SURFACE:-0}" = 1; then surface_flag=-DTEST_SURFACE; fi
+aarch64-linux-gnu-gcc ${surface_flag:-} ${reserve_flag:-} ${heap_flag:-} ${pressure_flag:-} -DVEYRA_RAM_MIB="$ram" -c -O2 -ffreestanding -mgeneral-regs-only -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector drivers/virt.c -o build/virt.o
 entry=kernel/main.vir
 if test "${VEYRA_PRESSURE:-0}" = 1; then
     mkdir -p build/check
@@ -59,6 +61,12 @@ if test "${VEYRA_TEST_ASYNC_DISPATCH:-0}" = 1; then
     mkdir -p build/check
     cp kernel/*.vir build/check/
     sed -e '/^discardPaste=false/a overlapSeen=false' -e '/jobs.tick(registry,devices,console,screen,Persistent,byte<0)/a\    if not overlapSeen and native.overlapRefills()>0 { overlapSeen=true; io.println("async refill observed") }' kernel/main.vir >build/check/main.vir
+    entry=build/check/main.vir
+fi
+if test "${VEYRA_TEST_SURFACE:-0}" = 1; then
+    mkdir -p build/check
+    cp kernel/*.vir build/check/
+    sed '/^mountClasses(registry,tree,classes,bootstrap.manifest())/a\    assert(native.surfaceSelfTest()==1); io.println("surface native passed")' kernel/main.vir >build/check/main.vir
     entry=build/check/main.vir
 fi
 if test "${VEYRA_TEST_GC:-0}" = 1; then
