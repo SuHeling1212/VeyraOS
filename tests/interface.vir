@@ -1,0 +1,55 @@
+// EL0 contract probe: use exactly the same message page for all operations.
+func put(text) {
+    data=string.encode(text)
+    Shared.store(512,#data)
+    for (i=0;i<#data;i++) { Shared.store(513+i,data[i]) }
+}
+func get() {
+    data=array.fill(Shared.load(512),0)
+    for (i=0;i<#data;i++) { data[i]=Shared.load(513+i) }
+    return string.decode(data)
+}
+func waitFor(mask) {
+    Shared.store(512,mask)
+    Shared.store(513,255)
+    Shared.store(514,255)
+    assert(CPU.invoke(93)==mask)
+}
+for (i=1;i<=8;i++) { assert(CPU.invoke(62000+i)==1) }
+io.println("probe")
+waitFor(32)
+assert(CPU.invoke(97)==1)
+path="工程.文本.笔记"
+put(path)
+id=CPU.invoke(162)
+if id==0 {
+    io.println("created")
+    assert(CPU.invoke(160)>0)
+    put("你好𝄞")
+    assert(CPU.invoke(15)==1)
+}
+if id>0 { io.println("restored") }
+assert(CPU.invoke(14)==1)
+body=get()
+assert(body=="你好𝄞")
+assert(CPU.invoke(92)==1)
+Shared.store(512,0)
+assert(CPU.invoke(164)==1)
+leaf=get()
+assert(leaf==path)
+port=CPU.invoke(171)-1
+assert(port>=0)
+io.println("input")
+waitFor(1)
+assert(CPU.invoke(94)==66)
+Shared.store(513,65)
+assert(CPU.invoke(140+port)==1)
+waitFor(16)
+assert(CPU.invoke(130+port)==5)
+result=get()
+assert(result=="reply")
+waitFor(4)
+assert(CPU.invoke(110+port)==1)
+esc=string.fromCodePoint(27)+"["
+put(esc+"1;1H"+body+esc+"1;58H"+leaf+esc+"17;1H"+result)
+assert(CPU.invoke(96)==1)

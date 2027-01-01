@@ -4,6 +4,9 @@ from pathlib import Path
 import struct
 import sys
 
+focus = os.environ.get("VEYRA_INIT_FOREGROUND", "0")
+if focus not in ("0", "1"):
+    sys.exit("expected VEYRA_INIT_FOREGROUND=0 or 1")
 slot = os.environ.get("VEYRA_INIT_SLOT", "")
 grants = os.environ.get("VEYRA_INIT_GRANTS", "")
 if len(slot) != 1 or any(c not in "0123456789" for c in slot + grants):
@@ -19,7 +22,8 @@ identity = struct.unpack_from("<Q", header, 16)[0]
 if not 0 < identity <= 2**63:
     sys.exit("invalid installation ID")
 source = Path(sys.argv[1]).read_text()
-for key, value in {"initialSlot": slot, "initialInstallation": str(identity),
+for key, value in {"initialFocus": "true" if focus == "1" else "false",
+                   "initialSlot": slot, "initialInstallation": str(identity),
                    "initialGrants": '"' + grants + '"'}.items():
     lines = source.splitlines(keepends=True)
     i, = (i for i, line in enumerate(lines) if line.startswith(key + "="))

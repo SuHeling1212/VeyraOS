@@ -39,7 +39,7 @@ if test "${VEYRA_TEST_PANIC:-0}" = 1; then
     aarch64-linux-gnu-gcc -c tests/panic.S -o build/panic.o
     aarch64-linux-gnu-objcopy -O binary -j .text build/panic.o build/panic.bin
 fi
-if test -n "${VEYRA_INIT_SLOT:-}${VEYRA_INIT_GRANTS:-}"; then
+if test -n "${VEYRA_INIT_SLOT:-}${VEYRA_INIT_GRANTS:-}" || test "${VEYRA_INIT_FOREGROUND:-0}" != 0; then
     mkdir -p build/check
     if test "$entry" = kernel/main.vir; then cp kernel/*.vir build/check/; fi
     python3 tools/init.py "$entry"

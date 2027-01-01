@@ -206,6 +206,8 @@ try {
 pending=false
 jobs=new Jobs(registry)
 // Offline boot policy. Only the first live job receives these launch grants.
+foreground=null(Job)
+initialFocus=false
 initialSlot=-1
 initialInstallation=0
 initialGrants=""
@@ -215,12 +217,15 @@ if initialSlot>=0 {
         for digit in string.encode(initialGrants) {
             assert(jobs.authorize(registry,initialJob,digit-48,2))
         }
+        if initialFocus {
+            foreground=initialJob
+            foreground.focus(true)
+        }
         io.println("init started")
     } else { io.println("init unavailable") }
 }
 command=0
 recipient=null(Job)
-foreground=null(Job)
 extra=0
 discardPaste=false
 while true {

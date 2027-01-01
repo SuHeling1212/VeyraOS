@@ -30,6 +30,7 @@ with tempfile.TemporaryDirectory() as tmp:
     install(3, """
 assert(CPU.invoke(102)==0)
 io.println(33)
+io.println(CPU.invoke(97))
 CPU.invoke(3)
 if CPU.invoke(101)>0 { assert(CPU.invoke(111)==1); io.println(31) }
 else { io.println(30) }
@@ -37,7 +38,7 @@ else { io.println(30) }
     install(1, 'assert(CPU.invoke(102)==0); io.println(11)')
     install(2, 'io.println(22)')
     try:
-        sp.run(['./build.sh'],env=dict(env, VEYRA_INIT_SLOT='3', VEYRA_INIT_GRANTS='1'),check=True)
+        sp.run(['./build.sh'],env=dict(env, VEYRA_INIT_SLOT='3', VEYRA_INIT_GRANTS='1', VEYRA_INIT_FOREGROUND='1'),check=True)
         for replaced in (False, True):
             if replaced:
                 install(3, 'io.println(99)')
@@ -51,11 +52,12 @@ else { io.println(30) }
                         command('s3','no job')
                         command('3','99','app exited')
                     else:
-                        expect('init started','33')
+                        expect('init started','33','1')
+                        command('','detached')
                         for key in 'UWQLAT':
                             command(key,'app rejected')
                         command('i3x','queued','11','app exited','31','app exited')
-                        command('3','33')
+                        command('3','33','0')
                         command('i3x','queued','30','app exited')
                 finally:
                     signal.alarm(0)
