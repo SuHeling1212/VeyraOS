@@ -227,10 +227,12 @@ while true {
     if byte>=0 {
         if foreground.exists() {
             if byte==29 {
+                foreground.focus(false)
                 foreground.keys=[]
                 foreground=null(Job)
                 io.println("detached")
             } else if not foreground.key(byte) {
+                foreground.focus(false)
                 foreground.keys=[]
                 foreground=null(Job)
                 io.println("input overflow: detached")
@@ -266,7 +268,7 @@ while true {
                     if not job.exists() and storageReady {
                         if jobs.start(slot,registry,screen) { job=jobs.find(slot) }
                     }
-                    if job.exists() { foreground=job; io.println("attached") }
+                    if job.exists() and not job.output.exists() { foreground=job; job.focus(true); io.println("attached") }
                     else { io.println("no job") }
                 } else if command==0 {
                     if not storageReady or not jobs.start(slot,registry,screen) { io.println("app rejected") }
@@ -308,5 +310,6 @@ while true {
         } else if byte==29 { pending=true; command=0 }
         else { assert(devices.write(console,root,byte)) }
     }
+    jobs.foreground=foreground
     jobs.tick(registry,devices,console,screen,Persistent,byte<0)
 }

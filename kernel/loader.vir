@@ -17,6 +17,14 @@ class Job extends Resource {
     inbox=[]
     // Foreground input is separate from IPC. No other job can inject keys.
     keys=[]
+    focused=false
+    focusChanged=false
+    func focus(active) {
+        if active!=this.focused {
+            this.focused=active
+            this.focusChanged=true
+        }
+    }
     func key(value) {
         if #this.keys>=512 { return false }
         this.keys=array.append(this.keys,value)
@@ -107,6 +115,7 @@ class Job extends Resource {
                 if stream.exists() and stream.ready() { bits+=16; break }
             }
         }
+        if mask%64>=32 and this.focusChanged { bits+=32 }
         return bits
     }
     func takeByte(keyboard) {
@@ -165,6 +174,7 @@ class Thread {
     receiveUntil=0
     joining=0
     waitSlot=-1
+    screenByte=-1
     pendingByte=-1
     eventMask=0
     wake=0
@@ -175,8 +185,13 @@ class Thread {
         this.parent=parent
     }
     func answer(value) { assert(native.reply(this.context,value)==1) }
-    func runnable(devices) {
+    func runnable(devices,console,foreground) {
         if this.result!=0 or this.job.paused or this.joining!=0 or this.waitSlot>=0 { return false }
+        if this.screenByte>=0 {
+            if foreground.exists() and foreground!=this.job { return false }
+            if not devices.write(console,this.job,this.screenByte) { return false }
+            this.screenByte=-1
+        }
         if this.pendingByte>=0 {
             if not this.job.output.send(this.pendingByte) { return false }
             this.pendingByte=-1
@@ -215,6 +230,7 @@ class Thread {
     }
 }
 class Jobs {
+    foreground=null(Job)
     private threads=array.empty(Thread)
     private active=array.empty(Job)
     private cursor=0
@@ -299,7 +315,7 @@ class Jobs {
         if j.paused { return "paused" }
         sleeping=false
         for t in this.threads {
-            if t.job==j and t.result==0 and t.pendingByte<0 and t.eventMask==0 and not t.waiting and not t.readingKey and t.receiveEpoch==0 and t.joining==0 and t.waitSlot<0 {
+            if t.job==j and t.result==0 and t.screenByte<0 and t.pendingByte<0 and t.eventMask==0 and not t.waiting and not t.readingKey and t.receiveEpoch==0 and t.joining==0 and t.waitSlot<0 {
                 if t.wake<=native.clockMillis() { return "running" }
                 sleeping=true
             }
@@ -406,11 +422,16 @@ class Jobs {
         }
         else if op==77 { t.answer(6) }
         else if op==28 { t.readingKey=true }
+        else if op==97 {
+            t.job.focusChanged=false
+            if t.job.focused { t.answer(1) }
+            else { t.answer(0) }
+        }
         else if op==93 and t.job.messageReady() {
             mask=native.messageRead(t.job.context,0)
             lo=native.messageRead(t.job.context,1)
             hi=native.messageRead(t.job.context,2)
-            if mask<1 or mask>31 or lo>255 or hi>255 { t.answer(0); return }
+            if mask<1 or mask>63 or lo>255 or hi>255 { t.answer(0); return }
             timeout=lo+hi*256
             if timeout==0 { t.answer(t.job.readyEvents(mask)); return }
             t.eventMask=mask
@@ -425,7 +446,7 @@ class Jobs {
                     if op==96 { limit=4095 }
                     text=messageText(t.job.context,limit)
                     if t.job.output.exists() { written=t.job.output.write(string.encode(text)) }
-                    else { io.print(text); written=1 }
+                    else if not this.foreground.exists() or this.foreground==t.job { io.print(text); written=1 }
                 } catch err { written=0 }
             }
             t.answer(written)
@@ -488,7 +509,14 @@ class Jobs {
                 return
             }
         }
-        if event==4 and not j.output.exists() and devices.write(console,j,native.eventValue(t.context)) { return }
+        if event==4 and not j.output.exists() {
+            byte=native.eventValue(t.context)
+            if this.foreground.exists() and this.foreground!=j and byte<=255 and registry.policy(screen).allows(j,2) {
+                t.screenByte=byte
+                return
+            }
+            if devices.write(console,j,byte) { return }
+        }
         if event==7 { this.spawn(t,true); return }
         if event==6 {
             try { this.syscall(t,registry,screen,space,devices); return }
@@ -497,7 +525,7 @@ class Jobs {
         if t.parent!=0 { this.exited(t,event,space); return }
         status=1
         if event!=0 { status=2 }
-        captured=j.output.exists()
+        captured=j.output.exists() or (this.foreground.exists() and this.foreground!=j)
         this.finish(j,registry,space,status)
         if captured { return }
         if event==0 { io.println("app exited") }
@@ -513,7 +541,7 @@ class Jobs {
             if this.cursor>=#this.threads { this.cursor=0 }
             j=this.threads[this.cursor]
             this.cursor++
-            if j.runnable(devices) {
+            if j.runnable(devices,console,this.foreground) {
                 batch=array.append(batch,j)
                 if #batch==width { break }
             } else if not j.job.paused and j.wake!=0 {
