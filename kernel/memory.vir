@@ -1,7 +1,11 @@
 import "objects.vir"
-class Frame {
+class Memory extends Resource {
+    init() { super("memory") }
+    public func persistentActor() { return false }
+}
+class Frame extends Memory {
     private handle=0
-    init() { this.handle=native.frameAlloc(); assert(this.handle!=0) }
+    init() { super(); this.handle=native.frameAlloc(); assert(this.handle!=0) }
     func attach(task) { return native.frameMap(task,1,this.handle)==1 }
     func detach(task) { return native.frameUnmap(task,1)==1 }
     func close() {

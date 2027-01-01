@@ -9,7 +9,7 @@ class WriteTicket {
 }
 class Graph {
     private registry=null(Registry)
-    private tree=null(Directory)
+    private tree=null(ObjectTree)
     private mount=null(Resource)
     private roots={}
     // Only leaf paths are durable. Rebuild shared directory prefixes at mount.

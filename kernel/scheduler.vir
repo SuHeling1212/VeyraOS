@@ -1,5 +1,5 @@
 import "objects.vir"
-class Process {
+class ProbeContext {
     private context=0
     actor=null(Resource)
     done=false
@@ -56,7 +56,7 @@ class Process {
     }
 }
 class Scheduler {
-    private ready=array.empty(Process)
+    private ready=array.empty(ProbeContext)
     func add(p) { this.ready=array.append(this.ready,p) }
     func run(devices,console,registry) {
         running=true

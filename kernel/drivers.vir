@@ -1,12 +1,19 @@
 import "objects.vir"
 
 // EL1-only endpoints. Concrete drivers share the same dispatch interface.
-class Driver {
+class Device extends Resource {
+    init(label) { super(label) }
+    public func persistentActor() { return false }
+    func ready() { return false }
+}
+class Driver extends Device {
+    init(label) { super(label) }
     func ready() { return false }
     func receive() { return 0 }
     func send(value) { return false }
 }
 class Serial extends Driver {
+    init() { super("output") }
     private port=device.get("uart0")
     func ready() { return this.port.readable() }
     func receive() { return this.port.receive() }
@@ -23,6 +30,7 @@ class Serial extends Driver {
     }
 }
 class WallClock extends Driver {
+    init() { super("clock") }
     func ready() { return true }
     func receive() { return native.clockSeconds() }
 }
@@ -45,7 +53,7 @@ class Devices {
         return 0
     }
     private clockSlot=-1
-    func attachClock(policy) { this.clockSlot=this.register(new WallClock(),policy) }
+    func attachClock(clock,policy) { this.clockSlot=this.register(clock,policy) }
     func wallTime(actor) {
         value=this.read(this.clockSlot,actor)
         if value<0 { return 0 }
@@ -78,4 +86,19 @@ class Devices {
         if not this.devices[slot].ready() { return -1 }
         return this.devices[slot].receive()
     }
+}
+
+class Disk extends Device {
+    init() { super("disk") }
+    func ready() { return true }
+}
+class NetworkDevice extends Device {
+    init() { super("network") }
+    func ready() { return true }
+}
+class Network extends Resource {
+    init() { super("network") }
+}
+class Application extends Resource {
+    init(slot) { super("launch"+string(slot)) }
 }

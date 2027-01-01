@@ -97,6 +97,15 @@ class Resource {
     func link(child) { this.children=array.append(this.children,child); this.changed() }
     public func child(index) { return this.children[index] }
 }
+class Root extends Resource {
+    init() { super(".") }
+}
+class Class extends Resource {
+    private baseName=""
+    init(name,base) { super(name); this.baseName=base }
+    public func base() { return this.baseName }
+    public func persistentActor() { return false }
+}
 class Grant {
     actor=null(Resource)
     level=0
@@ -107,11 +116,13 @@ class Policy {
     private target=null(Resource)
     private owner=null(Resource)
     private grants=array.empty(Grant)
-    init(target,owner) { this.target=target; this.owner=owner }
+    // Only the registry creates policies, always with its own root.
+    private admin=null(Resource)
+    init(target,owner) { this.target=target; this.owner=owner; this.admin=owner }
     public func allows(actor,required) {
         if not this.target.exists() or not actor.exists() { return false }
         if required!=1 and required!=2 and required!=3 { return false }
-        if actor==this.owner { return true }
+        if actor==this.admin or actor==this.owner { return true }
         for grant in this.grants {
             if grant.actor==actor { return grant.level>=required }
         }
@@ -167,6 +178,7 @@ class Policy {
         return durable
     }
     func transfer(by,actor) {
+        if this.target==this.admin { return false }
         if not actor.exists() { return false }
         // A transient principal cannot be an owner in a durable snapshot.
         if this.target.persistentActor() and not actor.persistentActor() { return false }
@@ -196,7 +208,7 @@ class Registry {
     private last=0
     private system=null(Resource)
     init() {
-        this.system=new Resource("system")
+        this.system=new Root()
         this.system.registerAt(this.key,1)
         this.entries=[new Entry(this.system,this.system,1)]
         this.positions["1"]=0
@@ -265,8 +277,8 @@ class Registry {
     }
 }
 
-// Directory entries store identities, never direct access grants.
-class Directory {
+// ObjectTree entries store identities, never direct access grants.
+class ObjectTree {
     private names={}
     private registry=null(Registry)
     init(registry) { this.registry=registry }
@@ -296,8 +308,19 @@ class Directory {
         return true
     }
     func lookup(by,path) {
+        return this.relative(by,this.registry.root(),path)
+    }
+    func relative(by,start,path) {
         missing=null(Resource)
-        current=this.registry.root()
+        if #path==0 or not this.registry.contains(by) { return missing }
+        current=start
+        if string.slice(path,0,1)=="." {
+            current=this.registry.root()
+            if path=="." { return this.registry.resolve(by,1,1) }
+            path=string.slice(path,1,#path)
+        }
+        if not this.registry.contains(current) { return missing }
+        if current!=this.registry.root() and not this.registry.policy(current).allows(by,1) { return missing }
         for part in string.split(path,".") {
             if not this.valid(part) { return missing }
             key=string(this.registry.id(current))+"."+part

@@ -5,7 +5,7 @@ import "graph.vir"
 import "drivers.vir"
 
 // Console jobs use disk slots. Nested instances have a parent-local port.
-class Job extends Resource {
+class Process extends Resource {
     public func persistentActor() { return false }
     context=0
     slot=0
@@ -53,10 +53,10 @@ class Job extends Resource {
     }
     output=null(TerminalChannel)
     streams=array.empty(TerminalChannel)
-    parentJob=null(Job)
+    parentJob=null(Process)
     childResult=[]
-    destination=null(Job)
-    peer=null(Job)
+    destination=null(Process)
+    peer=null(Process)
     private pages=[]
     func recordReady(op) {
         if op==74 or op==75 or op==96 {
@@ -80,7 +80,7 @@ class Job extends Resource {
                 if this.pages[n]!=0 { native.frameRevoke(this.peer.context,n,this.pages[n]) }
             }
         }
-        this.peer=null(Job)
+        this.peer=null(Process)
     }
     func releasePages() {
         for id in this.pages {
@@ -187,8 +187,9 @@ class Job extends Resource {
 
 // The process is the security principal. A Thread owns only execution state.
 // A completed child retains a small join record, never its CPU slot or stack.
-class Thread {
-    job=null(Job)
+class Thread extends Resource {
+    public func persistentActor() { return false }
+    job=null(Process)
     selection=new Selection()
     context=0
     parent=0
@@ -204,6 +205,7 @@ class Thread {
     wake=0
     result=0
     init(job,context,parent) {
+        super("thread")
         this.job=job
         this.context=context
         this.parent=parent
@@ -254,14 +256,22 @@ class Thread {
     }
 }
 class Jobs {
-    foreground=null(Job)
+    foreground=null(Process)
     private threads=array.empty(Thread)
-    private active=array.empty(Job)
+    private active=array.empty(Process)
     private cursor=0
     private executables=array.empty(Resource)
-    init(registry) {
+    private registry=null(Registry)
+    private tree=null(ObjectTree)
+    private processes=null(Resource)
+    init(registry,tree,processes,apps) {
+        this.registry=registry
+        this.tree=tree
+        this.processes=processes
         for (i=0;i<10;i++) {
-            this.executables=array.append(this.executables,registry.create("launch"+string(i)))
+            app=registry.adopt(new Application(i))
+            assert(tree.bind(registry.root(),apps,app.name(),app))
+            this.executables=array.append(this.executables,app)
         }
     }
     func authorize(registry,actor,slot,level) {
@@ -315,13 +325,13 @@ class Jobs {
     }
     func find(slot) {
         for j in this.active { if not j.nested and j.slot==slot { return j } }
-        return null(Job)
+        return null(Process)
     }
     private func attachedTo(parent,port) {
         for child in this.active {
             if child.parentJob==parent and child.port==port and child.output.exists() { return child }
         }
-        return null(Job)
+        return null(Process)
     }
     private func openTerminal(parent,image,registry,screen) {
         if not registry.policy(this.executables[image]).allows(parent,2) { return 0 }
@@ -349,16 +359,17 @@ class Jobs {
     }
     private func load(slot,registry,screen,expected) {
         ctx=native.taskCreate()
-        if ctx==0 { return null(Job) }
+        if ctx==0 { return null(Process) }
         if native.loadApp(ctx,slot)!=1 or (expected!=0 and native.installation()!=expected) {
             assert(native.taskRelease(ctx)==1)
-            return null(Job)
+            return null(Process)
         }
-        j=new Job(slot,ctx)
+        j=new Process(slot,ctx)
         registry.adopt(j)
+        assert(this.tree.bind(registry.root(),this.processes,"p"+string(registry.id(j)),j))
         assert(registry.policy(screen).set(registry.root(),j,2))
         this.active=array.append(this.active,j)
-        this.threads=array.append(this.threads,new Thread(j,ctx,0))
+        this.attachThread(new Thread(j,ctx,0))
         return j
     }
     func status(j) {
@@ -373,11 +384,17 @@ class Jobs {
         if sleeping { return "sleeping" }
         return "waiting"
     }
+    private func attachThread(t) {
+        this.registry.adopt(t)
+        assert(this.tree.bind(this.registry.root(),t.job,"t"+string(t.context),t))
+        this.threads=array.append(this.threads,t)
+    }
     private func forget(t) {
         pos=array.indexOf(this.threads,t)
         this.threads=array.remove(this.threads,pos)
         if pos<this.cursor { this.cursor-- }
-        t.destroy()
+        assert(this.tree.unlink(this.registry.root(),t.job,"t"+string(t.context)))
+        assert(this.registry.retire(this.registry.root(),t))
     }
     private func spawn(t,raw) {
         total=0
@@ -389,7 +406,7 @@ class Jobs {
         if raw { handle=native.threadCreate(t.job.context,t.context) }
         else { handle=native.workerCreate(t.job.context) }
         if handle!=0 {
-            this.threads=array.append(this.threads,new Thread(t.job,handle,t.context))
+            this.attachThread(new Thread(t.job,handle,t.context))
         }
         t.answer(handle)
     }
@@ -447,6 +464,7 @@ class Jobs {
         j.closeEndpoint()
         j.releasePages()
         assert(native.taskRelease(j.context)==1)
+        assert(this.tree.unlink(registry.root(),this.processes,"p"+string(registry.id(j))))
         assert(registry.retire(registry.root(),j))
         if space.exists() {
             try { space.sync() } catch err { io.println("checkpoint failed") }

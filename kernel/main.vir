@@ -35,7 +35,8 @@ page.close()
 io.println("K2 page isolation")
 registry=new Registry()
 root=registry.root()
-screen=registry.create("output")
+serial=new Serial()
+screen=registry.adopt(serial)
 folder=registry.create("objects")
 folder.link(screen)
 root.link(folder)
@@ -59,7 +60,9 @@ assert(out.allows(alice,2))
 assert(out.set(root,alice,0))
 assert(not out.allows(alice,1))
 assert(out.transfer(root,bob))
-assert(not out.allows(root,3))
+assert(out.allows(root,3))
+assert(not registry.policy(root).transfer(root,bob))
+assert(not out.allows(new Root(),3))
 assert(out.transfer(bob,root))
 assert(not registry.retire(alice,screen))
 io.println("K4 object grants")
@@ -77,13 +80,12 @@ assert(native.resume(blocked,10000000)==3)
 assert(native.taskRelease(blocked)==1)
 assert(shared.grant(root,alice))
 assert(shared.grant(root,bob))
-first=new Process(alice,shared)
-second=new Process(bob,shared)
+first=new ProbeContext(alice,shared)
+second=new ProbeContext(bob,shared)
 scheduler=new Scheduler()
 scheduler.add(first)
 scheduler.add(second)
 devices=new Devices()
-serial=new Serial()
 serial.reconnect()
 console=devices.register(serial,out)
 assert(out.set(root,alice,2))
@@ -127,11 +129,11 @@ replacement=registry.create("objects")
 assert(registry.id(replacement)>old)
 assert(not registry.resolve(root,old,1).exists())
 io.println("K9 object space")
-tree=new Directory(registry)
+tree=new ObjectTree(registry)
 netNode=null(Resource)
 udpNode=null(Resource)
 if detected and board.network() {
-    netNode=registry.create("network")
+    netNode=registry.adopt(new NetworkDevice())
     udpNode=registry.create("udp")
     devices.attachNetwork(registry.policy(netNode),registry.policy(udpNode))
     assert(tree.bind(root,root,"UDP",udpNode))
@@ -139,8 +141,9 @@ if detected and board.network() {
 }
 clockNode=null(Resource)
 if detected and board.clock {
-    clockNode=registry.create("clock")
-    devices.attachClock(registry.policy(clockNode))
+    clockDriver=new WallClock()
+    clockNode=registry.adopt(clockDriver)
+    devices.attachClock(clockDriver,registry.policy(clockNode))
     assert(tree.bind(root,root,"Clock",clockNode))
     assert(devices.wallTime(alice)==0)
 }
@@ -204,9 +207,29 @@ try {
     io.println("recovery console")
 }
 pending=false
-jobs=new Jobs(registry)
+processes=registry.create("processes")
+apps=registry.create("applications")
+hardware=registry.create("devices")
+network=registry.adopt(new Network())
+classes=registry.create("classes")
+systemNode=registry.create("system")
+for branch in [processes,apps,hardware,network,classes,systemNode,registry.create("user")] {
+    assert(tree.bind(root,root,branch.name(),branch))
+}
+assert(tree.bind(root,systemNode,"memory",registry.adopt(new Memory())))
+assert(tree.bind(root,hardware,"serial",screen))
+if clockNode.exists() { assert(tree.bind(root,hardware,"clock",clockNode)) }
+if storageReady { assert(tree.bind(root,hardware,"disk",registry.adopt(new Disk()))) }
+if netNode.exists() {
+    assert(tree.bind(root,network,"eth0",netNode))
+    assert(tree.bind(root,network,"udp",udpNode))
+}
+jobs=new Jobs(registry,tree,processes,apps)
+assert(tree.lookup(root,".")==root)
+assert(tree.lookup(root,".devices.serial")==screen)
+assert(tree.relative(root,hardware,"serial")==screen)
 // Offline boot policy. Only the first live job receives these launch grants.
-foreground=null(Job)
+foreground=null(Process)
 initialFocus=false
 initialSlot=-1
 initialInstallation=0
@@ -225,7 +248,7 @@ if initialSlot>=0 {
     } else { io.println("init unavailable") }
 }
 command=0
-recipient=null(Job)
+recipient=null(Process)
 extra=0
 discardPaste=false
 while true {
@@ -239,7 +262,7 @@ while true {
                 if byte==29 or not foreground.key(byte) {
                     foreground.focus(false)
                     foreground.clearKeys()
-                    foreground=null(Job)
+                    foreground=null(Process)
                     if byte==29 { io.println("detached") }
                     else { discardPaste=true; io.println("input overflow: press Ctrl+]") }
                     break
@@ -266,7 +289,7 @@ while true {
             } else if recipient.enqueue(byte) { io.println("queued") }
             else { io.println("queue full") }
             extra=0
-            recipient=null(Job)
+            recipient=null(Process)
         } else if pending {
             pending=false
             if command==33 {
@@ -307,7 +330,7 @@ while true {
                         io.println("updated")
                     } else { io.println("no clock") }
                 }
-                else if command==100 { job.destination=null(Job); io.println("disconnected") }
+                else if command==100 { job.destination=null(Process); io.println("disconnected") }
                 else if command==112 { job.paused=true; io.println("paused") }
                 else if command==114 { job.paused=false; io.println("resumed") }
                 else if command==107 { jobs.finish(job,registry,Persistent,3); io.println("killed") }
