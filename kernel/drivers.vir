@@ -117,13 +117,72 @@ class Application extends Resource {
     func code() { return this.image }
     public func persistentActor() { return false }
 }
-// Offline device types. Discovery must supply real hardware before mounting.
+class Input extends Device {
+    private kind=0
+    init(label,kind) { super(label); this.kind=kind }
+    func readEvent(reg,actor) {
+        if not reg.resolve(actor,reg.id(this),1).exists() { throw "input denied" }
+        return native.inputEvent(this.kind)
+    }
+}
+class Keyboard extends Input {
+    init() { super("keyboard",1) }
+}
+class Mouse extends Input {
+    init() { super("mouse",2) }
+}
 class Display extends Device {
     init() { super("display") }
+    func paint(reg,actor,x,y,width,height,color) {
+        if not reg.resolve(actor,reg.id(this),2).exists() { throw "display denied" }
+        if native.paintRect(x,y,width,height,color)!=1 { throw "invalid rectangle" }
+    }
+    func present(reg,actor) {
+        if not reg.resolve(actor,reg.id(this),2).exists() { throw "display denied" }
+        if native.presentView()!=1 { throw "display lost" }
+    }
 }
-class Keyboard extends Device {
-    init() { super("keyboard") }
-}
-class Mouse extends Device {
-    init() { super("mouse") }
+class Peripherals {
+    keyboard=null(Keyboard)
+    mouse=null(Mouse)
+    display=null(Display)
+    func discover(ports,reg,tree,devices) {
+        for port in ports {
+            kind=native.peripheralInit(port)
+            item=null(Resource)
+            if kind==1 { this.keyboard=new Keyboard(); item=this.keyboard }
+            if kind==2 { this.mouse=new Mouse(); item=this.mouse }
+            if kind==3 { this.display=new Display(); item=this.display }
+            if item.exists() {
+                reg.adopt(item)
+                assert(tree.bind(reg.root(),devices,item.name(),item))
+            }
+        }
+    }
+    func event(reg,actor,name) {
+        if name=="keyboard" and this.keyboard.exists() { return this.keyboard.readEvent(reg,actor) }
+        if name=="mouse" and this.mouse.exists() { return this.mouse.readEvent(reg,actor) }
+        throw "device unavailable"
+    }
+    func draw(reg,actor,selected) {
+        if not this.display.exists() { throw "display unavailable" }
+        view=this.display
+        view.paint(reg,actor,0,0,320,200,1052696)
+        view.paint(reg,actor,8,8,304,184,2106416)
+        info=reg.metadata(actor,selected)
+        if not info.exists() { throw "selection denied" }
+        // Binary identity and revision rows, followed by access level.
+        row=0
+        for value in [info.oid,info.revision,info.access] {
+            n=value
+            for (i=0;i<32;i++) {
+                color=3293520
+                if n%2==1 { color=6029264 }
+                view.paint(reg,actor,298-9*i,24+48*row,7,32,color)
+                n=math.floor(n/2)
+            }
+            row++
+        }
+        view.present(reg,actor)
+    }
 }

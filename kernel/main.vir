@@ -261,6 +261,8 @@ if netNode.exists() {
     assert(tree.bind(root,network,"eth0",netNode))
     assert(tree.bind(root,network,"udp",udpNode))
 }
+peripherals=new Peripherals()
+if detected { peripherals.discover(board.ports,registry,tree,hardware) }
 mountClasses(registry,tree,classes,bootstrap.manifest())
 assert(tree.lookup(root,".classes.Root").type()=="Class")
 checkData(registry,root)
@@ -309,7 +311,7 @@ while true {
             if currentSession.input(byte) {
                 editing=false
                 try {
-                    currentSession.command(root,registry,tree,jobs,screen,storageReady)
+                    currentSession.command(root,registry,tree,jobs,screen,storageReady,peripherals)
                     if currentSession.active.exists() {
                         foreground=currentSession.active
                         foreground.focus(true)

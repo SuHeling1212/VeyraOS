@@ -112,7 +112,7 @@ class Terminal extends Resource {
         if byte>=32 and byte<=126 and #this.line<256 { this.line=array.append(this.line,byte) }
         return false
     }
-    func command(actor,reg,tree,jobs,screen,online) {
+    func command(actor,reg,tree,jobs,screen,online,peripherals) {
         if not reg.resolve(actor,reg.id(this),2).exists() { throw "terminal denied" }
         request=string.decode(this.line)
         this.line=array.fill(0,0)
@@ -122,6 +122,15 @@ class Terminal extends Resource {
         }
         if #this.history>=32 { this.history=array.remove(this.history,0) }
         this.history=array.append(this.history,request)
+        if request=="draw" {
+            peripherals.draw(reg,actor,this.selected)
+            io.println("presented")
+            return
+        }
+        if request=="keyboard" or request=="mouse" {
+            io.println(peripherals.event(reg,actor,request))
+            return
+        }
         if request=="status" { io.println(this.exitStatus); return }
         if request=="ans" { io.println(this.result); return }
         if string.indexOf(request,"=")==0 {
