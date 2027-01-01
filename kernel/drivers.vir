@@ -1,4 +1,5 @@
 import "objects.vir"
+import "schema.vir"
 
 // EL1-only endpoints. Concrete drivers share the same dispatch interface.
 class Device extends . {
@@ -99,17 +100,51 @@ class NetworkDevice extends Device {
 class Network extends . {
     init() { super("network") }
 }
-// A disk image reference is private to the loader. Granting launch access
-// never grants access to the backing record.
-class ImageRef extends . {
+// Executable code is a real Binary subtype, with a separate object identity
+// and ACL. The bytes remain disk-backed until read or loaded into EL0 pages.
+class ImageRef extends Binary {
     slot=0
     expected=0
     init(index,installation) {
-        super("image")
+        super("code",array.fill(0,0))
         this.slot=index
         this.expected=installation
     }
     public func persistentActor() { return false }
+    public func replaceOctets(bytes) { return false }
+    public func byteLength() { return native.appImageSize(this.slot,this.expected) }
+    public func readOctets(offset,count) {
+        length=this.byteLength()
+        if length==0 or offset<0 or count<0 or count>65535 or math.floor(offset)!=offset or math.floor(count)!=count or offset>length or count>length-offset { throw "image range or stale installation" }
+        data=array.fill(count,0)
+        i=0
+        while i<count {
+            available=native.appImageRead(this.slot,this.expected,offset+i)
+            if available==0 { throw "image read failed" }
+            take=count-i
+            if take>available { take=available }
+            for (j=0;j<take;j++) {
+                byte=native.appImageByte(j)
+                if byte>255 { throw "invalid image byte" }
+                data[i+j]=byte
+            }
+            i+=take
+        }
+        return data
+    }
+    public func octets() {
+        length=this.byteLength()
+        if length>65535 { throw "image requires ranged read" }
+        return this.readOctets(0,length)
+    }
+    public func archivedFields() {
+        length=this.byteLength()
+        available="0"
+        pinned="0"
+        if length>0 { available="1" }
+        if this.expected!=0 { pinned="1" }
+        return ["size","number",string(length),"architecture","string","aarch64","abi","string","VPA1","installation","number",string(this.expected),"available","boolean",available,"pinned","boolean",pinned]
+    }
 }
 class Application extends Execution {
     private image=null(ImageRef)

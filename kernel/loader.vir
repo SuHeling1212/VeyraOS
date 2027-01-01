@@ -421,6 +421,7 @@ class Jobs {
                 app=new Application("launch"+string(i),image)
                 this.registry.adopt(app)
                 assert(this.tree.bind(this.registry.root(),this.apps,app.name(),app))
+                assert(this.tree.bind(this.registry.root(),app,"code",image))
                 nextIndex=this.appIndex
                 nextIndex[key]=#this.executables
                 nextExecutables=array.append(this.executables,app)
@@ -452,6 +453,7 @@ class Jobs {
             app=new Application(label,image)
             this.registry.adopt(app)
             assert(this.tree.bind(admin,this.apps,label,app))
+            assert(this.tree.bind(admin,app,"code",image))
             oid=this.registry.id(app)
             nextNamedApps=array.append(this.namedApps,app)
             this.namedApps=nextNamedApps
@@ -464,7 +466,7 @@ class Jobs {
         }
     }
     func execute(actor,oid,screen,sessionId) {
-        target=this.registry.resolve(actor,oid,2)
+        target=this.registry.resolve(actor,oid,4)
         if not target.exists() { return null(Process) }
         for app in this.namedApps {
             if this.registry.id(app)!=oid { continue }
@@ -483,12 +485,13 @@ class Jobs {
     }
     func authorize(registry,actor,slot,level) {
         if slot<0 or slot>65535 or not actor.exists() { return false }
-        return registry.policy(this.application(slot)).set(registry.root(),actor,level)
+        if level!=0 and level!=2 { return false }
+        return registry.policy(this.application(slot)).setExecute(registry.root(),actor,level==2)
     }
     private func launchChild(t,slot,registry,screen,capture) {
         j=t.job
         try {
-            if j.childResult[slot]!=0 or not registry.policy(this.application(slot)).allows(j,2) {
+            if j.childResult[slot]!=0 or not registry.policy(this.application(slot)).allows(j,4) {
                 t.answer(0)
                 return
             }
@@ -536,7 +539,7 @@ class Jobs {
         try {
             if not map.contains(this.appIndex,string(image)) { return 0 }
             app=this.application(image)
-            if not registry.policy(app).allows(parent,2) { return 0 }
+            if not registry.policy(app).allows(parent,4) { return 0 }
             for (port=0;port<limit;port++) {
                 streams=parent.streams
                 results=parent.childResult
@@ -592,7 +595,7 @@ class Jobs {
         screenRevision=screen.revision()
         ctx=native.taskCreate()
         if ctx==0 { return null(Process) }
-        if native.loadApp(ctx,slot)!=1 or (expected!=0 and native.installation()!=expected) {
+        if native.loadAppChecked(ctx,slot,expected)!=1 {
             assert(native.taskRelease(ctx)==1)
             return null(Process)
         }

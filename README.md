@@ -493,7 +493,7 @@ Virel 的实验性 EL1 分配失败现可抛出无需再分配内存的 `kernel 
 
 ## 根节点类型与四个独立分支
 
-`class .` 是 Virel 中实际声明的系统节点根类型（不是一个称为 Resource 的别名）。`Data`、`Device`、`Execution`、`System` 直接继承它，但不是所有对象必须属于这四类。`Terminal`、`Network`、`ImageRef` 等直接继承 `.`。根实例仍是唯一注册 OID=1 的 `Root : System`，路径为 `.`；类型本身不是根实例。`.classes.rootType` 为名称为 `.` 的类描述对象，避免把类型名与路径分隔符混淆。普通内核实现辅助类不被强制继承或注册为系统节点。
+`class .` 是 Virel 中实际声明的系统节点根类型（不是一个称为 Resource 的别名）。`Data`、`Device`、`Execution`、`System` 直接继承它，但不是所有对象必须属于这四类。`Terminal`、`Network` 等直接继承 `.`，而 `ImageRef` 属于 Binary 分支。根实例仍是唯一注册 OID=1 的 `Root : System`，路径为 `.`；类型本身不是根实例。`.classes.rootType` 为名称为 `.` 的类描述对象，避免把类型名与路径分隔符混淆。普通内核实现辅助类不被强制继承或注册为系统节点。
 
 `Execution` 的共同只读方法为 `executionState()` 和 `isActive()`，可在终端使用 `field executionState` 与 `field active` 查看。Application 是执行定义，Process 和 Thread 是实例；启动、暂停、结束、等待依旧由有权限的调度接口执行，而不暴露无权限的通用操作。Application 的状态为 defined、active=false；Process 的 active 表示未结束且未暂停；Thread ready/waiting/paused/exited/failed 表示调度可观察状态，并不把 ready 误称正在占用 CPU。
 
@@ -516,3 +516,9 @@ EL1 GC 在合并空闲块时保留头部及空闲链指针所占的全部页，�
 
 
 完整 ARM64 CI 的 O0–O3 构建现在各执行两种 EL1 堆模式（固定及动态），包括普通启动、应用、真实设备、持久化、恢复和四核回归；底层绝对页峰值压力测试明确使用固定堆以避免直接映射自检与 EL1 动态堆窗口冲突。动态堆的专门真实内存耗尽和重提交测试在动态矩阵中运行。通过所有动态矩阵后再决定是否改变默认模式。
+
+
+Application 的执行权现在是权限对象独立的第四种能力（execute），不属于读/写/拥有的等级关系。可只授权执行而不授权读取或写入，撤销读写不会隐式撤销执行，反之亦然。执行权只适用于 Application，不能授予代码引用/数据；进程结束时反向边照常注销执行授权。兼容数字槽的授权指令仍可使用，但实际设置的是执行权。应用定义与底层代码 Binary 已具备真正独立权限。
+
+
+`ImageRef extends Binary` 是磁盘支撑的只读执行代码对象，作为 `Application` 下独立注册/授权的 `code` 子节点存在，没有源码字段。命名应用锁定安装 ID，加载前验证 VPA1/长度/安装 ID，装载时校验实际代码 CRC；旧数字槽的未锁定别名仍兼容。代码对象报告实际长度和架构/ABI/安装 ID，使用 `bytes 起点 数量`（一次最多256字节）在持有独立读取权时查看真实十六进制内容，跨磁盘块也可读取。执行授权并不授予代码读取权或修改权；代码可大于普通持久化 Binary 的单记录限制，不整体复制到内核堆。安装目录目前仍为本次启动的对象，持久目录待后续完成。

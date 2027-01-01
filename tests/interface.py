@@ -77,8 +77,23 @@ assert(CPU.invoke(26)==1)
             assert command('.applications.demo').startswith(b'Application demo #')
             assert command('field executionState')==b'defined'
             assert command('field active')==b'false'
+            assert command('.classes.ImageRef').startswith(b'Class ImageRef #')
+            assert command('field base')==b'Binary'
+            assert command('.applications.demo.code').startswith(b'ImageRef code #')
+            image=app.read_bytes()
+            assert int(command('field size'))==len(image)
+            assert command('field architecture')==b'aarch64'
+            assert command('field abi')==b'VPA1'
+            assert command('field pinned')==b'true'
+            assert command('bytes 0 32')==image[:32].hex().encode()
+            assert command('bytes 4090 24')==image[4090:4114].hex().encode()
+            assert command(f'bytes {len(image)-7} 7')==image[-7:].hex().encode()
+            assert command(f'bytes {len(image)} 1')==b'image range or stale installation'
             assert command(f'install demo 3 {installation}')==b'0'
             assert int(command(f'install stale 3 {installation+1}'))>0
+            assert command('.applications.stale.code').startswith(b'ImageRef code #')
+            assert command('field available')==b'false'
+            assert command('bytes 0 1')==b'image range or stale installation'
             assert command('run stale')==b'launch failed'
             ids=set()
             for turn in range(2):

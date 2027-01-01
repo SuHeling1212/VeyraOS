@@ -175,15 +175,42 @@ U virel_u64_2_diskIO(U op,U bank) {
     if(!op && MEM(W,DATA+8)>4096) MEM(W,DATA+8)=0xffffffffu;
     return 1;
 }
-// Application partition starts at 512 KiB. Slots contain one header plus 512 blocks.
-U virel_u64_2_loadApp(U handle,U index) {
-    U slot=taskSlot(handle);
-    if(!slot || index>65535) return 0;
+// Application partition starts at 512 KiB. Slots contain one header plus
+// 512 blocks. The VPA1 magic defines the AArch64 flat EL0 ABI.
+static U appHeader(U index,U installation) {
+    if(index>65535) return 0;
     U first=128+513*index;
-    if(!transfer(0,first) || MEM(W,DATA)!=0x31415056) return 0;
+    if(!transfer(0,first)||MEM(W,DATA)!=0x31415056) return 0;
+    U length=MEM(W,DATA+4),actual=MEM(U,DATA+16);
+    if(!length||length>BLOCK||length%4||!actual||(installation&&actual!=installation)) return 0;
+    return length;
+}
+// Read immutable installation bytes in one disk-block window. Never expose
+// the native scratch address; the kernel binary object's ACL controls reads.
+U virel_u64_2_appImageSize(U index,U installation) { return appHeader(index,installation); }
+#define IMAGE_READ_OFFSET MEM(U,144)
+#define IMAGE_READ_COUNT MEM(U,152)
+U virel_u64_3_appImageRead(U index,U installation,U offset) {
+    IMAGE_READ_COUNT=0;
+    U length=appHeader(index,installation);
+    if(!length||offset>=length||!transfer(0,129+513*index+offset/4096)) return 0;
+    IMAGE_READ_OFFSET=offset%4096;
+    U count=4096-IMAGE_READ_OFFSET;
+    if(count>length-offset) count=length-offset;
+    IMAGE_READ_COUNT=count;
+    return count;
+}
+U virel_u64_1_appImageByte(U i) {
+    return i<IMAGE_READ_COUNT?MEM(B,DATA+IMAGE_READ_OFFSET+i):256;
+}
+U virel_u64_3_loadAppChecked(U handle,U index,U installation) {
+    U slot=taskSlot(handle);
+    if(!slot) return 0;
+    U length=appHeader(index,installation);
+    if(!length) return 0;
+    U first=128+513*index;
     MEM(U,96)=MEM(U,DATA+16);
-    W length=MEM(W,DATA+4), expected=MEM(W,DATA+8);
-    if(!length || length>BLOCK || length%4) return 0;
+    W expected=MEM(W,DATA+8);
     // Only reuse a live image after comparing all bytes. Never trust CRC
     // or a disk-supplied installation ID as evidence of code equality.
     U candidate=0;
@@ -222,6 +249,9 @@ failed:
     if(!candidate) releaseTable(table);
     return 0;
 }
+
+// Preserve the old unpinned boot-slot ABI for compatible kernel builds.
+U virel_u64_2_loadApp(U handle,U index) { return virel_u64_3_loadAppChecked(handle,index,0); }
 
 // Exact comparison, not a hash. Snapshot shadow stays inside the EL1 scratch area.
 U virel_u64_0_rememberGraph(void) {

@@ -65,7 +65,7 @@ with tempfile.TemporaryDirectory() as folder:
     assert disk.read_bytes() == clean
     # A previous dot-root descriptor with a validated shorter class manifest
     # must also migrate without changing any stored root state.
-    prior_dot = re.search(rb'func dotTypesV1\(\) \{\s*return "([^"]+)"', Path('kernel/bootstrap.vir').read_bytes())[1]
+    prior_dot = re.search(rb'func dotTypesV2\(\) \{\s*return "([^"]+)"', Path('kernel/bootstrap.vir').read_bytes())[1]
     fields[2]=b'System'
     fields[5]=definition
     fields[6]=prior_dot
