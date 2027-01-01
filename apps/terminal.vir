@@ -62,15 +62,11 @@ func key() {
     return v
 }
 func line(text) { out(text+"\r\n") }
-func accent(text) { return esc("96m")+text+esc("0m") }
-func banner() {
-    out(esc("2J")+atRow(1,1))
-    line(esc("1;96m")+"  VEYRA"+esc("0m")+"   Terminal    /    ARM64")
-    line(esc("90m")+"  Local objects    |    help for commands    |    Up for history"+esc("0m"))
-    line("")
+func clearScreen() {
+    out(esc("0;97;40m")+esc("2J")+atRow(1,1))
 }
 func execute(cmd) {
-    if cmd=="clear" { banner(); return }
+    if cmd=="clear" { clearScreen(); return }
     if cmd=="help" {
         line("  ls                 List saved objects")
         line("  write NAME TEXT    Create or update a string")
@@ -83,7 +79,7 @@ func execute(cmd) {
         while true {
             Shared.store(512,i)
             if CPU.invoke(164)!=1 { break }
-            line(accent("  + ")+clip(receiveText(),1024))
+            line("  "+clip(receiveText(),1024))
             i++
         }
         if i==0 { line("  No objects yet.") }
@@ -106,15 +102,15 @@ func execute(cmd) {
         }
         sendText(body)
         if CPU.invoke(15)!=1 { line("  Write failed.") }
-        else if CPU.invoke(92)==1 { line(esc("92m")+"  Saved  "+esc("0m")+path); return }
+        else if CPU.invoke(92)==1 { line("  Saved "+path); return }
         else { line("  Close failed."); return }
     } else { line("  Try help."); return }
     if CPU.invoke(92)!=1 { line("  Close failed.") }
 }
 for (page=1;page<=8;page++) { assert(CPU.invoke(62000+page)==1) }
-banner()
+clearScreen()
 history=array.fill(0,"")
-prompt=accent("  > " )
+prompt="> "
 out(prompt)
 cmd=""
 pos=0
@@ -145,3 +141,4 @@ while true {
         if #string.encode(cmd+ch)<=72 { cmd=cmd+ch; out(ch) }
     }
 }
+out(esc("0m"))

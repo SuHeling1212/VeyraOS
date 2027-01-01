@@ -3,7 +3,7 @@ import json, os, select, subprocess, time
 
 events = []
 start = time.monotonic()
-prompt = b'  > \x1b[0m'
+prompt = b'> '
 
 
 def response(expected):
@@ -15,6 +15,7 @@ def response(expected):
         assert chunk, buf
         events.append([time.monotonic()-start, chunk.hex()])
         buf += chunk
+    assert b'VEYRA' not in buf and b'Local objects' not in buf
     print(buf.decode(), flush=True)
     assert expected.encode() in buf, buf
 
@@ -34,6 +35,7 @@ for boot in range(2):
     with subprocess.Popen(['./run.sh'], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as vm:
         try:
             response('init started')
+            command('clear', '\x1b[0;97;40m\x1b[2J\x1b[1;1H> ')
             if not boot:
                 command('help', 'List saved objects')
                 command('write notes.first '+note, 'Saved')
