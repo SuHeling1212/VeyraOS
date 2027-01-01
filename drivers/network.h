@@ -29,7 +29,7 @@ static U bindQueue(U dev,U index,U q) {
 U virel_u64_1_netInit(U dev) {
     if(dev<0xa000000 || dev>=0xa004000 || dev%512) return 0;
     if(REG(0)!=0x74726976 || REG(4)!=2 || REG(8)!=1) return 0;
-    clearWords(NET,0x20000);
+    clearWords(NET,32768+9216*CONTEXT_COUNT);
     REG(112)=0;
     fence();
     REG(112)=3;

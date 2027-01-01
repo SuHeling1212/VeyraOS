@@ -18,7 +18,8 @@ assert(CPU.invoke(171)==0)
 io.println("ready")
 CPU.invoke(3)
 for (i=0;i<9;i++) { assert(CPU.invoke(171)==i+1) }
-assert(CPU.invoke(171)==0)
+extra=CPU.invoke(171)
+if extra>0 { assert(extra==10); assert(CPU.invoke(171)==0); assert(CPU.invoke(159)==1); assert(CPU.invoke(119)==3) }
 first=CPU.invoke(180)
 assert(first>0 and CPU.invoke(181)!=first)
 for (i=0;i<9;i++) {

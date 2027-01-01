@@ -2,10 +2,13 @@
 set -eu
 cd "$(dirname "$0")"
 mkdir -p build
+ram=${VEYRA_RAM_MIB:-512}
+case "$ram" in *[!0-9]*|0*) exit 2;; esac
+test "$ram" -ge 320 && test "$ram" -le 1024 && test $((ram%2)) = 0 || exit 2
 "${VIRELC:-../repo/virelc}" --target arm64-el0 tasks/client.vir -o build/probe.bin
-aarch64-linux-gnu-gcc -c arch/arm64/enter.S -o build/enter.o
-aarch64-linux-gnu-gcc -c arch/arm64/boot.S -o build/boot.o
-aarch64-linux-gnu-gcc -c -O2 -ffreestanding -mgeneral-regs-only -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector drivers/virt.c -o build/virt.o
+aarch64-linux-gnu-gcc -DVEYRA_RAM_MIB="$ram" -c arch/arm64/enter.S -o build/enter.o
+aarch64-linux-gnu-gcc -DVEYRA_RAM_MIB="$ram" -c arch/arm64/boot.S -o build/boot.o
+aarch64-linux-gnu-gcc -DVEYRA_RAM_MIB="$ram" -c -O2 -ffreestanding -mgeneral-regs-only -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector drivers/virt.c -o build/virt.o
 entry=kernel/main.vir
 if test "${VEYRA_TEST_GC:-0}" = 1; then
     mkdir -p build/check
@@ -48,3 +51,4 @@ fi
 set -- --target arm64-virt-runtime "$entry" -o build/veyra.elf --native-object build/virt.o --native-object build/enter.o --native-object build/boot.o --mmu off --allow-hardware uart0 --opt-level "${OPT:-2}"
 if test "${VEYRA_TEST_PANIC:-0}" = 1; then set -- "$@" --native-object build/panic.o; fi
 "${VIRELC:-../repo/virelc}" "$@"
+echo "$ram" >build/ram-mib

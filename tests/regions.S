@@ -32,8 +32,14 @@ _start:
 small:
     cmp x19,#2
     b.ne wait
+.if extents >= 88
+    check 62,1
+    check 63,32
+    check 32,1
+.else
     check 62,0
     check 63,2
+.endif
 wait:
     mov x0,#3
     svc #4

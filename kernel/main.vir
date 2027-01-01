@@ -249,8 +249,9 @@ initialGrants=""
 if initialSlot>=0 {
     if storageReady and jobs.startBound(initialSlot,registry,screen,initialInstallation) {
         initialJob=jobs.find(initialSlot)
-        for digit in string.encode(initialGrants) {
-            assert(jobs.authorize(registry,initialJob,digit-48,2))
+        for grantSlot in string.split(initialGrants,",") {
+            if #grantSlot==0 { continue }
+            assert(jobs.authorize(registry,initialJob,number(grantSlot),2))
         }
         if initialFocus {
             foreground=initialJob

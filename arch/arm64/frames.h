@@ -8,7 +8,7 @@
 #define FRAME_NEXT(k) WORD(0x48120000UL+16*(k))
 #define FRAME_PREV(k) WORD(0x48120008UL+16*(k))
 #define FRAME_NODE(s,n) (((s)-2)*256+(n))
-static U page(U index) { return 0x52800000UL+4096*index; }
+static U page(U index) { return POOL+EXTENTS*BLOCK+4096*index; }
 static U descriptor(U index) { return page(index)|0x747UL|(3UL<<53); }
 static U frameIndex(U id) {
     U i=id&8191;

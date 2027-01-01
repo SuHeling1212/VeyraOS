@@ -1,3 +1,4 @@
+#include "layout.h"
 // Dynamic EL0 entry and vectors. x0=handle, x1=virtual timer ticks.
 // EL1 stack stays private. Its top holds the caller's registers and VBAR.
 .text
@@ -60,8 +61,8 @@ virel_i64_2_resume:
     cbz x1,.Lbad
     lsr x2,x1,#31
     cbnz x2,.Lbad
-    mov x2,#0x48000000
-    mov x3,#10
+    mov x2,#SLOT_BASE
+    mov x3,#CONTEXT_COUNT
 .Lfind:
     add x4,x2,#8192
     ldr x5,[x4,#296]

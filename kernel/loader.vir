@@ -261,6 +261,8 @@ class Jobs {
     private active=array.empty(Process)
     private cursor=0
     private executables=array.empty(Resource)
+    private appIndex={}
+    private apps=null(Resource)
     private registry=null(Registry)
     private tree=null(ObjectTree)
     private processes=null(Resource)
@@ -268,19 +270,26 @@ class Jobs {
         this.registry=registry
         this.tree=tree
         this.processes=processes
-        for (i=0;i<10;i++) {
-            app=registry.adopt(new Application(i))
-            assert(tree.bind(registry.root(),apps,app.name(),app))
+        this.apps=apps
+        for (i=0;i<10;i++) { this.application(i) }
+    }
+    private func application(i) {
+        key=string(i)
+        if not map.contains(this.appIndex,key) {
+            app=this.registry.adopt(new Application(i))
+            assert(this.tree.bind(this.registry.root(),this.apps,app.name(),app))
+            this.appIndex[key]=#this.executables
             this.executables=array.append(this.executables,app)
         }
+        return this.executables[this.appIndex[key]]
     }
     func authorize(registry,actor,slot,level) {
-        if slot<0 or slot>=10 or not actor.exists() { return false }
-        return registry.policy(this.executables[slot]).set(registry.root(),actor,level)
+        if slot<0 or slot>65535 or not actor.exists() { return false }
+        return registry.policy(this.application(slot)).set(registry.root(),actor,level)
     }
     private func launchChild(t,slot,registry,screen,capture) {
         j=t.job
-        if j.childResult[slot]!=0 or not registry.policy(this.executables[slot]).allows(j,2) {
+        if j.childResult[slot]!=0 or not registry.policy(this.application(slot)).allows(j,2) {
             t.answer(0)
             return
         }
@@ -333,9 +342,14 @@ class Jobs {
         }
         return null(Process)
     }
-    private func openTerminal(parent,image,registry,screen) {
-        if not registry.policy(this.executables[image]).allows(parent,2) { return 0 }
-        for (port=0;port<10;port++) {
+    private func openTerminal(parent,image,registry,screen,limit) {
+        if not map.contains(this.appIndex,string(image)) { return 0 }
+        if not registry.policy(this.application(image)).allows(parent,2) { return 0 }
+        for (port=0;port<limit;port++) {
+            if port==#parent.streams {
+                parent.streams=array.append(parent.streams,null(TerminalChannel))
+                parent.childResult=array.append(parent.childResult,0)
+            }
             if parent.childResult[port]!=0 { continue }
             if parent.streams[port].exists() and parent.streams[port].ready() { continue }
             child=this.load(image,registry,screen,0)
@@ -354,7 +368,8 @@ class Jobs {
         return this.startBound(slot,registry,screen,0)
     }
     func startBound(slot,registry,screen,expected) {
-        if this.find(slot).exists() { return false }
+        if slot<0 or slot>65535 or this.find(slot).exists() { return false }
+        this.application(slot)
         return this.load(slot,registry,screen,expected).exists()
     }
     private func load(slot,registry,screen,expected) {
@@ -401,7 +416,7 @@ class Jobs {
         for item in this.threads {
             if item.job==t.job { total++ }
         }
-        if total>=10 { t.answer(0); return }
+        if total>=96 { t.answer(0); return }
         handle=0
         if raw { handle=native.threadCreate(t.job.context,t.context) }
         else { handle=native.workerCreate(t.job.context) }
@@ -443,7 +458,7 @@ class Jobs {
     }
     func finish(j,registry,space,status) {
         // Only attached jobs are scoped to their parent. Ordinary jobs survive.
-        for (slot=0;slot<10;slot++) {
+        for (slot=0;slot<#j.streams;slot++) {
             if j.streams[slot].exists() and j.childResult[slot]==-1 {
                 attached=this.attachedTo(j,slot)
                 if attached.exists() and attached.parentJob==j { this.finish(attached,registry,space,3) }
@@ -472,6 +487,37 @@ class Jobs {
     }
     private func syscall(t,registry,screen,space,devices) {
         op=native.eventValue(t.context)
+        // Extended launch and per-parent ports. Input words are untrusted.
+        if op>=240 and op<=245 {
+            if not t.job.messageReady() { t.answer(0); return }
+            port=native.messageRead(t.job.context,0)
+            if op==240 {
+                lo=native.messageRead(t.job.context,1)
+                hi=native.messageRead(t.job.context,2)
+                if lo>255 or hi>255 { t.answer(0); return }
+                t.answer(this.openTerminal(t.job,lo+256*hi,registry,screen,96))
+                return
+            }
+            if port>=#t.job.streams { t.answer(0); return }
+            if op==241 { this.waitChild(t,port); return }
+            if op==242 {
+                channel=t.job.streams[port]
+                if channel.exists() { t.answer(channel.drain(t.job.context)) }
+                else { t.answer(0) }
+                return
+            }
+            instance=this.attachedTo(t.job,port)
+            if not instance.exists() { t.answer(0); return }
+            if op==243 {
+                key=native.messageRead(t.job.context,1)
+                if key<=255 and instance.key(key) { t.answer(1) }
+                else { t.answer(0) }
+                return
+            }
+            if op==244 { this.finish(instance,registry,space,3); t.answer(1); return }
+            t.answer(registry.id(instance))
+            return
+        }
         if op==92 {
             try { t.answer(t.selection.close(space)) } catch failure { t.answer(0) }
         }
@@ -561,7 +607,7 @@ class Jobs {
             if key<=255 and target.key(key) { t.answer(1) }
             else { t.answer(0) }
         }
-        else if op>=170 and op<180 { t.answer(this.openTerminal(t.job,op-170,registry,screen)) }
+        else if op>=170 and op<180 { t.answer(this.openTerminal(t.job,op-170,registry,screen,10)) }
         else if op>=180 and op<190 {
             instance=this.attachedTo(t.job,op-180)
             if instance.exists() { t.answer(registry.id(instance)) }

@@ -9,10 +9,14 @@ if focus not in ("0", "1"):
     sys.exit("expected VEYRA_INIT_FOREGROUND=0 or 1")
 slot = os.environ.get("VEYRA_INIT_SLOT", "")
 grants = os.environ.get("VEYRA_INIT_GRANTS", "")
-if len(slot) != 1 or any(c not in "0123456789" for c in slot + grants):
-    sys.exit("expected one init slot and optional launch slot digits")
-if len(set(grants)) != len(grants) or slot in grants:
+# Preserve legacy digit lists. A comma selects decimal slot numbers.
+targets = grants.strip(",").split(",") if "," in grants else list(grants)
+for value in [slot, *targets]:
+    if not value.isascii() or not value.isdecimal() or len(value)>5 or str(int(value))!=value or int(value)>65535:
+        sys.exit("invalid installation slot")
+if len(set(targets)) != len(targets) or slot in targets:
     sys.exit("expected distinct launch targets other than init")
+grants = ",".join(targets)
 with open(os.environ.get("VEYRA_DISK", "build/objects.raw"), "rb") as disk:
     disk.seek(4096 * (128 + 513 * int(slot)))
     header = disk.read(24)

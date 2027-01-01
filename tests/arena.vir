@@ -1,9 +1,11 @@
 // Exhaust task slots, check stale handles and cross-address-space isolation.
-handles=array.fill(10,0)
-pages=array.fill(10,0)
-for (a=0;a<10;a++) {
+handles=array.fill(96,0)
+pages=array.fill(96,0)
+capacity=0
+for (a=0;a<96;a++) {
     handles[a]=native.taskCreate()
-    assert(handles[a]>0)
+    if handles[a]==0 { break }
+    capacity++
     assert(native.stageProbe(native.probePage(handles[a]))==1)
     pages[a]=native.frameAlloc()
     assert(native.frameMap(handles[a],1,pages[a])==1)
@@ -11,8 +13,8 @@ for (a=0;a<10;a++) {
     assert(native.frameMap(handles[a],0,pages[a])==0)
     assert(native.frameMap(handles[a],257,pages[a])==0)
 }
-assert(native.taskCreate()==0)
-for (b=0;b<10;b++) {
+assert(capacity>=10 and native.taskCreate()==0)
+for (b=0;b<capacity;b++) {
     assert(native.resume(handles[b],62500)==1)
     assert(native.frameFree(pages[b])==1)
     assert(native.frameFree(pages[b])==0)

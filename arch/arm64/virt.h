@@ -1,9 +1,10 @@
-// EL1 only. Virel virt ABI, 320 MiB with centralized scheduling.
+#include "layout.h"
+// EL1 only. Virel virt ABI, centralized scheduling.
 #define TABLES 0x45000000UL
-#define POOL 0x48200000UL
-#define LIMIT 12
+#define POOL 0x48400000UL
+#define LIMIT (2+CONTEXT_COUNT)
 #define BLOCK (2UL<<20)
-#define SLOT(n) (0x48000000UL+16384UL*((n)-2))
+#define SLOT(n) (SLOT_BASE+16384UL*((n)-2))
 #define WORD(at) (*(volatile U *)(at))
 static void invalidate(void) {
     __asm__ volatile("dsb ishst; tlbi vmalle1; dsb ish; isb" ::: "memory");
@@ -14,10 +15,10 @@ U virel_u64_0_boardInit(void) {
     startInterrupts();
     // EL1-only MMIO and non-executable staging mappings.
     WORD(TABLES+4096+80*8)=0x0a000401UL|(3UL<<53);
-    for(U i=64;i<160;i++)
+    for(U i=64;i<VEYRA_RAM_MIB/2;i++)
         WORD(TABLES+8192+i*8)=(0x40000000UL+i*BLOCK)|0x705UL|(3UL<<53);
     invalidate();
-    for(U i=0;i<BLOCK;i+=8) WORD(0x48000000UL+i)=0;
+    for(U i=0;i<2*BLOCK;i+=8) WORD(0x48000000UL+i)=0;
     for(U i=1;i<4;i++) {
         U root=0x48070000UL+i*4096;
         WORD(root)=WORD(TABLES);
@@ -77,7 +78,7 @@ U virel_u64_0_taskCreate(void) {
         clearWords(SLOT(s),16384);
         // Each address space owns independently allocated 2 MiB extents.
         U count=0;
-        for(U i=0;i<83 && count<8;i++){
+        for(U i=0;i<EXTENTS && count<8;i++){
             U owner=0x48040000UL+i*8;
             if(WORD(owner)) continue;
             WORD(owner)=s;
@@ -95,7 +96,7 @@ U virel_u64_0_taskCreate(void) {
         }
         joinCores();
         if(count!=8){
-            for(U i=0;i<83;i++) if(WORD(0x48040000UL+i*8)==s) WORD(0x48040000UL+i*8)=0;
+            for(U i=0;i<EXTENTS;i++) if(WORD(0x48040000UL+i*8)==s) WORD(0x48040000UL+i*8)=0;
             return 0;
         }
         WORD(SLOT(s)+64*8)=WORD(SLOT(s)+3*8); // first managed heap block
@@ -141,17 +142,17 @@ U virel_u64_2_threadCreate(U leader,U caller) {
     while(s<LIMIT && WORD(CONTEXT(s)+296)) s++;
     if(s==LIMIT) return 0;
     U i=0;
-    while(i<83 && WORD(0x48040000UL+i*8)) i++;
-    if(i==83) return 0;
+    while(i<EXTENTS && WORD(0x48040000UL+i*8)) i++;
+    if(i==EXTENTS) return 0;
     WORD(0x48040000UL+i*8)=s;
     U ram=POOL+i*BLOCK,stack=SLOT(s)+12288,ctx=CONTEXT(s);
     clearWords(SLOT(s),16384);
     clearWords(ram,BLOCK);
     for(U j=256;j<512;j++) WORD(stack+j*8)=(ram+j*4096)|0x747UL|(3UL<<53);
-    WORD(SLOT(root)+8*(10+s))=stack|3;
+    WORD(SLOT(root)+8*(158+s))=stack|3;
     invalidate();
     WORD(ctx)=WORD(CONTEXT(from)+8);
-    WORD(ctx+248)=0x80000000UL+(11+s)*BLOCK;
+    WORD(ctx+248)=0x80000000UL+(159+s)*BLOCK;
     WORD(ctx+256)=0x80000000UL+off;
     WORD(ctx+264)=0x340;
     WORD(ctx+856)=SLOT(root);
@@ -167,13 +168,13 @@ U virel_u64_1_taskRelease(U handle) {
     for(U i=2;i<LIMIT;i++) if(WORD(CONTEXT(i)+872)==slot) return 0;
     U root=WORD(CONTEXT(slot)+872);
     if(root && WORD(CONTEXT(slot)+856)==SLOT(root)) {
-        WORD(SLOT(root)+8*(10+slot))=0;
+        WORD(SLOT(root)+8*(158+slot))=0;
         invalidate();
     }
     for(U n=1;n<=256;n++) if(GRANT(slot,n)) detachPage(slot,n);
     clearWords(SLOT(slot),16384);
     invalidate();
-    for(U i=0;i<83;i++) if(WORD(0x48040000UL+i*8)==slot) WORD(0x48040000UL+i*8)=0;
+    for(U i=0;i<EXTENTS;i++) if(WORD(0x48040000UL+i*8)==slot) WORD(0x48040000UL+i*8)=0;
     return 1;
 }
 U virel_u64_1_eventValue(U task) {

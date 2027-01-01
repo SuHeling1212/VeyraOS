@@ -20,7 +20,7 @@ U virel_u64_2_resizeRegion(U task,U op) {
     if(size>old) {
         // Reserve nothing until the entire request can be satisfied.
         U selected[32],count=0;
-        for(U i=0;i<83 && count<size-old;i++)
+        for(U i=0;i<EXTENTS && count<size-old;i++)
             if(!EXTENT_OWNER(i)) selected[count++]=i;
         if(count!=size-old) return 0;
         for(U j=0;j<count;j++) {
@@ -53,7 +53,7 @@ U virel_u64_2_heapBlocks(U task,U op) {
     U want=op-65;
     if(want<=count) return count;
     U selected[7],found=0;
-    for(U i=0;i<83 && found<want-count;i++)
+    for(U i=0;i<EXTENTS && found<want-count;i++)
         if(!EXTENT_OWNER(i)) selected[found++]=i;
     if(found!=want-count) return 0;
     for(U j=0;j<found;j++) {
@@ -101,8 +101,8 @@ U virel_u64_2_sparseRegion(U leader,U op) {
 static U commitSparse(U root,U index) {
     if(!SPARSE(root,index)) {
         U i=0;
-        while(i<83 && EXTENT_OWNER(i)) i++;
-        if(i==83) return 0;
+        while(i<EXTENTS && EXTENT_OWNER(i)) i++;
+        if(i==EXTENTS) return 0;
         EXTENT_OWNER(i)=root;
         U ram=POOL+i*BLOCK;
         clearWords(ram,BLOCK);

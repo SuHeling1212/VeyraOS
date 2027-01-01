@@ -1,10 +1,11 @@
-"""Install a flat EL0 program into an offline VeyraOS image, slots 0..9."""
+"""Install a flat EL0 program into an offline VeyraOS image, slots 0..65535."""
 import secrets, argparse, pathlib, struct, zlib, fcntl
 p=argparse.ArgumentParser()
 p.add_argument('disk',type=pathlib.Path)
-p.add_argument('index',type=int,choices=range(10))
+p.add_argument('index',type=int)
 p.add_argument('app',type=pathlib.Path)
 args=p.parse_args()
+if not 0 <= args.index <= 65535: p.error("slot must be 0..65535")
 data=args.app.read_bytes()
 if not 0<len(data)<=2**21 or len(data)%4:
     p.error("expected aligned application up to 2 MiB")

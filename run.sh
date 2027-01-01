@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
+ram=$(cat build/ram-mib)
 disk=${VEYRA_DISK:-build/objects.raw}
 set --
 if [ "${VEYRA_DISKLESS:-0}" != 1 ]; then
@@ -15,7 +16,7 @@ dtb=${VEYRA_DTB:-build/virt-$cpus.dtb}
 if [ -z "${VEYRA_DTB:-}" ]; then
     tmp=$(mktemp build/dtb.XXXXXX)
     trap 'rm -f "$tmp"' EXIT
-    qemu-system-aarch64 -machine "virt,gic-version=3,dumpdtb=$tmp" -cpu cortex-a57 -m 320M -smp "$cpus" -global virtio-mmio.force-legacy=false "$@" -nodefaults -display none -serial null -monitor none
+    qemu-system-aarch64 -machine "virt,gic-version=3,dumpdtb=$tmp" -cpu cortex-a57 -m "${ram}M" -smp "$cpus" -global virtio-mmio.force-legacy=false "$@" -nodefaults -display none -serial null -monitor none
     mv "$tmp" "$dtb"
     trap - EXIT
 fi
@@ -24,4 +25,4 @@ if [ -n "${VEYRA_NET_FD:-}" ]; then
     case "$VEYRA_NET_FD" in *[!0-9]*) exit 2;; esac
     set -- "$@" -netdev "socket,id=wire,fd=$VEYRA_NET_FD" -device virtio-net-device,netdev=wire,mac=52:54:00:56:45:59
 fi
-exec qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a57 -m 320M -smp "$cpus" -global virtio-mmio.force-legacy=false "$@" -nodefaults -display none -serial stdio -monitor none -device "loader,file=$dtb,addr=0x45200000,force-raw=on" -kernel build/veyra.elf
+exec qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a57 -m "${ram}M" -smp "$cpus" -global virtio-mmio.force-legacy=false "$@" -nodefaults -display none -serial stdio -monitor none -device "loader,file=$dtb,addr=0x45200000,force-raw=on" -kernel build/veyra.elf
