@@ -34,7 +34,7 @@ class Bootstrap {
             }
             if input.get()!=rootDefinition() { throw "invalid root definition" }
             schema=input.get()
-            if schema!=kernelTypes() and schema!=legacyTypes() { throw "incompatible kernel classes" }
+            if schema!=kernelTypes() and schema!=legacyTypes() and schema!=previewTypes() { throw "incompatible kernel classes" }
             this.types=kernelTypes()
             body=input.get()
             count=number(input.get())
@@ -75,8 +75,12 @@ func legacyTypes() {
     return "Application:Resource,ArchivedRecord:Resource,Board,Bootstrap,Channel,Class:Resource,Device:Resource,Devices,Disk:Device,Display:Device,Driver:Device,Entry,Epoch,Frame:Memory,Grant,Graph,Jobs,Keyboard:Device,Memory:Resource,Mouse:Device,Network:Resource,NetworkDevice:Device,Note,ObjectTree,Policy,ProbeContext,Process:Resource,Registry,RegistryKey,Resource,Root:Resource,Scheduler,Selection,Serial:Driver,Store,Stream,String:Value,TerminalChannel,Thread:Resource,Value:Resource,WallClock:Driver,WriteTicket"
 }
 
-func kernelTypes() {
+func previewTypes() {
     return "Application:Resource,ArchivedRecord:Resource,Board,Bootstrap,Channel,Class:Resource,Device:Resource,Devices,Disk:Device,Display:Device,Driver:Device,Entry,Epoch,Frame:Memory,Grant,Graph,Jobs,Keyboard:Input,Memory:Resource,Mouse:Input,Network:Resource,NetworkDevice:Device,Note,ObjectTree,Policy,ProbeContext,Process:Resource,Registry,RegistryKey,Resource,Root:Resource,Scheduler,Selection,Serial:Driver,Store,Stream,String:Value,TerminalChannel,Thread:Resource,Value:Data,WallClock:Driver,WriteTicket,Arithmetic,Binary:Data,Completion,Data:Resource,ImageRef:Resource,Input:Device,Peripherals,ResourceInfo,RunQueue,Terminal:Resource"
+}
+
+func kernelTypes() {
+    return "Application:Resource,ArchivedRecord:Resource,Board,Bootstrap,Channel,Class:Resource,Device:Resource,Devices,Disk:Device,Display:Device,Driver:Device,Entry,Epoch,Frame:Memory,Grant,Graph,Jobs,Keyboard:Input,Memory:Resource,Mouse:Input,Network:Resource,NetworkDevice:Device,Note,ObjectTree,Policy,ProbeContext,Process:Resource,Registry,RegistryKey,Resource,Root:Resource,Scheduler,Selection,Serial:Driver,Store,Stream,String:Value,TerminalChannel,Thread:Resource,Value:Data,WallClock:Driver,WriteTicket,ValuePacket,Arithmetic,Array:Value,Map:Value,Number:Data,Boolean:Data,Binary:Data,Completion,Data:Resource,ImageRef:Resource,Input:Device,Peripherals,ResourceInfo,RunQueue,Terminal:Resource"
 }
 
 func mountClasses(registry,tree,classes,manifest) {

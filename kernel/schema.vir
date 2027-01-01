@@ -15,6 +15,28 @@ class ArchivedRecord extends Resource {
 }
 // Each graph node owns identity and policy independently of its scalar payload.
 // Field triples retain their wire representation, including old exact fractions.
+func fieldInteger(value) {
+    bytes=string.encode(value)
+    if #bytes==0 { throw "missing integer" }
+    start=0
+    if bytes[0]==45 { start=1 }
+    if start==#bytes { throw "missing digits" }
+    result=0
+    for (i=start;i<#bytes;i++) {
+        if bytes[i]<48 or bytes[i]>57 { throw "invalid digit" }
+        result=result*10+(bytes[i]-48)
+    }
+    if start==1 { return 0-result }
+    return result
+}
+func exactScalar(text) {
+    slash=string.indexOf(text,"/")
+    if slash<0 { return fieldInteger(text) }
+    top=fieldInteger(string.slice(text,0,slash))
+    bottom=fieldInteger(string.slice(text,slash+1,#text))
+    if bottom==0 { throw "zero denominator" }
+    return top/bottom
+}
 class Data extends Resource {
     init(name) { super(name) }
 }
@@ -35,19 +57,33 @@ class Binary extends Data {
         return copy
     }
 }
+class Number extends Data {
+    private scalar=0
+    init(name,n) { super(name); this.scalar=n }
+    public func archivedFields() { return ["value","number",string(this.scalar)] }
+}
+class Boolean extends Data {
+    private flag=false
+    init(name,b) { super(name); this.flag=b }
+    public func archivedFields() {
+        if this.flag { return ["value","boolean","1"] }
+        return ["value","boolean","0"]
+    }
+}
 class Value extends Data {
     private kind=""
     private fields=[""]
     init(name,kind) {
         super(name)
-        assert(kind=="String" or kind=="Object")
+        assert(kind=="String" or kind=="Object" or kind=="Array" or kind=="Map")
         this.kind=kind
         this.fields=array.fill(0,"")
     }
     public func storedType() { return this.kind }
     public func archivedFields() { return this.fields }
     public func defineField(name,kind,value) {
-        if this.kind!="Object" or #this.fields>=192 or #name==0 or #name>64 { return false }
+        if this.kind=="Array" and name!=string(#this.fields/3) { return false }
+        if this.kind=="String" or #this.fields>=192 or #name==0 or #name>64 { return false }
         if name=="text" or string.contains(name,"=") or string.contains(name,":") { return false }
         if kind!="string" and kind!="number" and kind!="boolean" { return false }
         for (i=0;i<#this.fields;i+=3) { if this.fields[i]==name { return false } }
@@ -72,13 +108,22 @@ class String extends Value {
     }
 }
 func graphType(kind) {
-    return kind=="Binary" or kind=="ArchivedRecord" or kind=="Value" or kind=="String" or kind=="Resource"
+    return kind=="Number" or kind=="Boolean" or kind=="Binary" or kind=="ArchivedRecord" or kind=="Value" or kind=="String" or kind=="Resource"
 }
 func instantiate(kind,name,input) {
     // K19 tags are accepted only at the disk boundary.
     if kind=="Document" { kind="Object" }
     if kind=="AppRecord" { kind="String" }
     obj=null(Resource)
+    if kind=="Number" or kind=="Boolean" {
+        if input.get()!="1" or input.get()!="value" { throw "invalid scalar" }
+        scalarType=input.get()
+        scalarText=input.get()
+        if kind=="Number" and scalarType=="number" { obj=new Number(name,exactScalar(scalarText)) }
+        else if kind=="Boolean" and scalarType=="boolean" and (scalarText=="0" or scalarText=="1") { obj=new Boolean(name,scalarText=="1") }
+        else { throw "invalid scalar type" }
+        return obj
+    }
     if kind=="Binary" { obj=new Binary(name,input.getBytes()); return obj }
     if kind=="Resource" { obj=new Resource(name) }
     else if kind=="User" {
@@ -93,7 +138,7 @@ func instantiate(kind,name,input) {
         obj=new String("")
         obj.bindLabel(name)
     }
-    else if kind=="Object" { obj=new Value(name,kind) }
+    else if kind=="Object" or kind=="Map" or kind=="Array" { obj=new Value(name,kind) }
     else { throw "unknown graph class" }
     n=number(input.get())
     if n<0 or n>64 or math.floor(n)!=n { throw "invalid field count" }

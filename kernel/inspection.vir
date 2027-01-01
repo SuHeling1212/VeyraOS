@@ -32,20 +32,6 @@ func addField(obj,descriptor) {
     return 0
 }
 // Parse bounded signed decimal input without a machine-width conversion.
-func fieldInteger(value) {
-    bytes=string.encode(value)
-    if #bytes==0 { throw "missing integer" }
-    start=0
-    if bytes[0]==45 { start=1 }
-    if start==#bytes { throw "missing digits" }
-    result=0
-    for (i=start;i<#bytes;i++) {
-        if bytes[i]<48 or bytes[i]>57 { throw "invalid digit" }
-        result=result*10+(bytes[i]-48)
-    }
-    if start==1 { return 0-result }
-    return result
-}
 func writeField(obj,request) {
     pos=string.indexOf(request,"=")
     if pos<1 { return 0 }
@@ -83,21 +69,72 @@ func hexDigit(b) {
     if b>=97 and b<=102 { return b-87 }
     throw "invalid hex digit"
 }
-func exactScalar(text) {
-    slash=string.indexOf(text,"/")
-    if slash<0 { return fieldInteger(text) }
-    top=fieldInteger(string.slice(text,0,slash))
-    bottom=fieldInteger(string.slice(text,slash+1,#text))
-    if bottom==0 { throw "zero denominator" }
-    return top/bottom
+// VD1: length-prefixed UTF-8 fields, little-endian u16 lengths.
+// References require the graph codec. Never resolve untrusted packet IDs.
+class ValuePacket {
+    private bytes=[]
+    private cursor=0
+    private func put(text) {
+        data=string.encode(text)
+        if #this.bytes+2+#data>65535 { throw "packet full" }
+        this.bytes=array.append(this.bytes,#data%256)
+        this.bytes=array.append(this.bytes,math.floor(#data/256))
+        for b in data { this.bytes=array.append(this.bytes,b) }
+    }
+    private func get() {
+        if this.cursor+2>#this.bytes { throw "missing field" }
+        n=this.bytes[this.cursor]+256*this.bytes[this.cursor+1]
+        this.cursor+=2
+        if this.cursor+n>#this.bytes { throw "short field" }
+        data=array.fill(n,0)
+        for (i=0;i<n;i++) { data[i]=this.bytes[this.cursor]; this.cursor++ }
+        return strictText(data)
+    }
+    func encode(obj) {
+        if #obj.links()!=0 { throw "graph required" }
+        this.bytes=array.fill(0,0)
+        this.put("VD1")
+        this.put(obj.storedType())
+        this.put(obj.text())
+        fields=obj.archivedFields()
+        this.put(string(#fields/3))
+        for part in fields { this.put(part) }
+        return new Binary("",this.bytes)
+    }
+    func decode(raw) {
+        if #raw>65535 { throw "packet too long" }
+        this.bytes=raw
+        this.cursor=0
+        if this.get()!="VD1" { throw "bad packet" }
+        tag=this.get()
+        if tag!="Object" and tag!="Array" and tag!="Map" { throw "unknown data type" }
+        item=new Value("",tag)
+        item.edit(this.get())
+        count=fieldInteger(this.get())
+        if count<0 or count>64 { throw "invalid count" }
+        for (i=0;i<count;i++) {
+            name=this.get()
+            kind=this.get()
+            data=this.get()
+            if kind=="number" { data=string(exactScalar(data)) }
+            if kind=="boolean" and data!="0" and data!="1" { throw "invalid flag" }
+            if not item.defineField(name,kind,data) { throw "bad field" }
+        }
+        if this.cursor!=#this.bytes { throw "unexpected bytes" }
+        return item
+    }
 }
 func convertData(reg,actor,oid,mode) {
     source=reg.resolve(actor,oid,1)
     if not source.exists() { throw "read denied" }
     value=null(Resource)
-    if source.type()=="Binary" {
+    packet=new ValuePacket()
+    if source.type()=="Value" and mode=="binary" { value=packet.encode(source) }
+    else if source.type()=="Binary" {
         raw=source.octets()
-        if mode=="hex" {
+        if mode=="record" { value=packet.decode(raw) }
+        else if mode=="number" { value=new Number("",exactScalar(strictText(raw))) }
+        else if mode=="hex" {
             digits=string.encode("0123456789abcdef")
             output=array.fill(2*#raw,0)
             for (i=0;i<#raw;i++) {
@@ -110,13 +147,23 @@ func convertData(reg,actor,oid,mode) {
         }
     } else if source.type()=="String" {
         encoded=string.encode(source.text())
-        if mode=="binary" { value=new Binary("",encoded) }
+        if mode=="number" { value=new Number("",exactScalar(source.text())) }
+        else if mode=="boolean" {
+            if source.text()!="true" and source.text()!="false" { throw "invalid boolean" }
+            value=new Boolean("",source.text()=="true")
+        }
+        else if mode=="binary" { value=new Binary("",encoded) }
         else if mode=="unhex" {
             if #encoded%2!=0 { throw "odd hex length" }
             bytes=array.fill(#encoded/2,0)
             for (j=0;j<#bytes;j++) { bytes[j]=16*hexDigit(encoded[2*j])+hexDigit(encoded[2*j+1]) }
             value=new Binary("",bytes)
         }
+    }
+    else if source.type()=="Number" or source.type()=="Boolean" {
+        text=readField(source,"value")
+        if mode=="utf8" { value=new String(text) }
+        if mode=="binary" { value=new Binary("",string.encode(text)) }
     }
     if not value.exists() { throw "invalid conversion" }
     reg.adopt(value)
@@ -127,9 +174,29 @@ func convertData(reg,actor,oid,mode) {
     return value
 }
 func checkData(reg,admin) {
+    for tag in ["Map","Array","Object"] {
+        sample=new Value("",tag)
+        assert(sample.defineField("0","string","文本"))
+        assert(sample.defineField("1","boolean","1"))
+        reg.adopt(sample)
+        packed=convertData(reg,admin,reg.id(sample),"binary")
+        unpacked=convertData(reg,admin,reg.id(packed),"record")
+        assert(unpacked.storedType()==tag and readField(unpacked,"0")=="文本" and readField(unpacked,"1")=="true")
+        assert(reg.retire(admin,unpacked))
+        assert(reg.retire(admin,packed))
+        assert(reg.retire(admin,sample))
+    }
     bytes=array.fill(256,0)
     for (i=0;i<256;i++) { bytes[i]=i }
     source=reg.adopt(new Binary("input",bytes))
+    invalid=false
+    try { convertData(reg,admin,reg.id(source),"utf8") } catch dataError { invalid=true }
+    assert(invalid)
+    denied=false
+    outsider=reg.create("observer")
+    try { convertData(reg,outsider,reg.id(source),"hex") } catch accessError { denied=true }
+    assert(denied)
+    assert(reg.retire(admin,outsider))
     hex=convertData(reg,admin,reg.id(source),"hex")
     result=convertData(reg,admin,reg.id(hex),"unhex")
     copy=result.octets()
@@ -138,5 +205,15 @@ func checkData(reg,admin) {
     assert(reg.retire(admin,source))
     assert(reg.retire(admin,hex))
     assert(reg.retire(admin,result))
+    raw=new String("-123456789012345678901234567890/7")
+    reg.adopt(raw)
+    scalar=convertData(reg,admin,reg.id(raw),"number")
+    binary=convertData(reg,admin,reg.id(scalar),"binary")
+    restored=convertData(reg,admin,reg.id(binary),"number")
+    assert(readField(restored,"value")==readField(scalar,"value"))
+    assert(reg.retire(admin,restored))
+    assert(reg.retire(admin,binary))
+    assert(reg.retire(admin,scalar))
+    assert(reg.retire(admin,raw))
     assert(exactScalar("-123456789012345678901234567890/7")== -123456789012345678901234567890/7)
 }
