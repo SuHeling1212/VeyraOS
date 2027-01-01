@@ -37,7 +37,7 @@ class Bootstrap {
             schema=input.get()
             oldSchema=schema==legacyTypes() or schema==previewTypes() or schema==integrationTypes() or schema==preDotTypes()
             oldRoot=base=="Resource" and definition==legacyRootDefinition() and oldSchema
-            newRoot=base=="System" and definition==rootDefinition() and (schema==kernelTypes() or schema==dotTypesV1() or schema==dotTypesV2() or schema==dotTypesV3())
+            newRoot=base=="System" and definition==rootDefinition() and (schema==kernelTypes() or schema==dotTypesV1() or schema==dotTypesV2() or schema==dotTypesV3() or schema==dotTypesV4())
             if not oldRoot and not newRoot { throw "incompatible kernel root or classes" }
             this.types=kernelTypes()
             // Upgrade only after validated older stores mount.
@@ -105,8 +105,12 @@ func dotTypesV3() {
     return ".,Application:Execution,ArchivedRecord:.,Arithmetic,Array:Value,Binary:Data,Board,Boolean:Data,Bootstrap,Channel,Class:System,Completion,Data:.,Device:.,Devices,Disk:Device,DispatchSlot,Display:Device,Driver:Device,Entry,Epoch,Execution:.,Frame:Memory,Grant,Graph,ImageRef:Binary,Input:Device,Jobs,Keyboard:Input,Map:Value,Memory:System,Mouse:Input,Network:.,NetworkDevice:Device,Note,Number:Data,Object:Value,ObjectTree,Peripherals,Policy,ProbeContext,Process:Execution,Registry,RegistryKey,ResourceInfo,RetireSnapshot,Root:System,RunQueue,Scheduler,Selection,Serial:Driver,Store,Stream,String:Value,System:.,Terminal:.,TerminalChannel,Thread:Execution,Value:Data,ValuePacket,WallClock:Driver,WriteTicket"
 }
 
-func kernelTypes() {
+func dotTypesV4() {
     return ".,Application:Execution,ApplicationCatalog,ArchivedRecord:.,Arithmetic,Array:Value,Binary:Data,Board,Boolean:Data,Bootstrap,CatalogItem,Channel,Class:System,Completion,Data:.,Device:.,Devices,Disk:Device,DispatchSlot,Display:Device,Driver:Device,Entry,Epoch,Execution:.,Frame:Memory,Grant,Graph,ImageRef:Binary,Input:Device,Jobs,Keyboard:Input,Map:Value,Memory:System,Mouse:Input,Network:.,NetworkDevice:Device,Note,Number:Data,Object:Value,ObjectTree,Peripherals,Policy,ProbeContext,Process:Execution,Registry,RegistryKey,ResourceInfo,RetireSnapshot,Root:System,RunQueue,Scheduler,Selection,Serial:Driver,Store,Stream,String:Value,System:.,Terminal:.,TerminalChannel,Thread:Execution,Value:Data,ValuePacket,WallClock:Driver,WriteTicket"
+}
+
+func kernelTypes() {
+    return ".,Application:Execution,ApplicationCatalog,ArchivedRecord:.,Arithmetic,Array:Value,Binary:Data,Board,Boolean:Data,Bootstrap,CatalogItem,Channel,Class:System,Completion,Data:.,Device:.,Devices,Disk:Device,DispatchSlot,Display:Device,Driver:Device,Entry,Epoch,Execution:.,Frame:Memory,Grant,Graph,ImageRef:Binary,Input:Device,Jobs,Keyboard:Input,Map:Value,Memory:System,Mouse:Input,Network:.,NetworkDevice:Device,Note,Number:Data,Object:Value,ObjectTree,Peripherals,Policy,ProbeContext,Process:Execution,Registry,RegistryKey,ResourceInfo,RetireSnapshot,Root:System,RunQueue,Scheduler,Selection,Serial:Driver,Store,Stream,String:Value,Surface:.,System:.,Terminal:.,TerminalChannel,Thread:Execution,Value:Data,ValuePacket,WallClock:Driver,WriteTicket"
 }
 
 func mountClasses(registry,tree,classes,manifest) {

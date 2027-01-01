@@ -1,0 +1,35 @@
+// Unprivileged EL0, ordinary compiled Virel.
+assert(CPU.invoke(62001)==1)
+Shared.store(513,64)
+Shared.store(514,1)
+Shared.store(515,200)
+Shared.store(516,0)
+base=CPU.invoke(260)
+assert(base>=4 and CPU.invoke(260)==0)
+assert(Shared.load(base*512)==0)
+for (i=0;i<64000;i++) {
+    color=1122867
+    if i>=32000 { color=11259375 }
+    Shared.store(base*512+i,color)
+}
+assert(CPU.invoke(261)==0 and CPU.invoke(263)==0 and CPU.invoke(264)==0)
+io.println(CPU.invoke(7))
+CPU.invoke(3)
+assert(CPU.invoke(265)==320*65536+200)
+assert(CPU.invoke(261)==1)
+Shared.store(base*512+63999,16777216)
+assert(CPU.invoke(261)==0)
+Shared.store(base*512+63999,11259375)
+io.println("presented by EL0")
+CPU.invoke(3)
+// One real keyboard and pointer packet, when the host has a QMP connection.
+key=CPU.invoke(263)
+mouse=CPU.invoke(264)
+io.println(key)
+io.println(mouse)
+CPU.invoke(3)
+assert(CPU.invoke(261)==0)
+assert(CPU.invoke(262)==1 and CPU.invoke(262)==1)
+base=CPU.invoke(260)
+assert(base>=4 and Shared.load(base*512)==0)
+io.println("surface reopened")

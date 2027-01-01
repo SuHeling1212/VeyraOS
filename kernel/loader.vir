@@ -9,6 +9,23 @@ import "catalog.vir"
 
 // Console jobs use disk slots. Nested instances have a parent-local port.
 class Completion { status=0 }
+// A transient object owned by the process; its backing frames are not
+// ordinary persisted Data, and a surface does not confer display ownership.
+class Surface extends . {
+    private width=0
+    private height=0
+    private base=0
+    active=false
+    init(width,height) { super("surface"); this.width=width; this.height=height }
+    func attach(base) { this.base=base; this.active=true }
+    public func persistentActor() { return false }
+    public func archivedFields() {
+        state="0"
+        if this.active { state="1" }
+        return ["width","number",string(this.width),"height","number",string(this.height),"active","boolean",state]
+    }
+    func firstPage() { return this.base }
+}
 class Process extends Execution {
     completion=new Completion()
     public func persistentActor() { return false }
@@ -21,6 +38,7 @@ class Process extends Execution {
         return "active"
     }
     public func isActive() { return this.completion.status==0 and not this.paused and not this.closing }
+    surface=null(Surface)
     context=0
     slot=0
     installation=0
@@ -377,6 +395,8 @@ class DispatchSlot {
 }
 class Jobs {
     foreground=null(Process)
+    private graphicsOwner=null(Process)
+    private peripherals=null(Peripherals)
     private threads=array.empty(Thread)
     private active=array.empty(Process)
     private lanes=array.empty(RunQueue)
@@ -393,7 +413,8 @@ class Jobs {
     private registry=null(Registry)
     private tree=null(ObjectTree)
     private processes=null(.)
-    init(registry,tree,processes,apps,catalog) {
+    init(registry,tree,processes,apps,catalog,peripherals) {
+        this.peripherals=peripherals
         this.registry=registry
         this.tree=tree
         this.processes=processes
@@ -413,6 +434,103 @@ class Jobs {
                 if this.registerNamed(registry.root(),item.label,item.slot,item.installation,false)==0 { throw "application catalog mount failed" }
             }
         }
+    }
+    // Exclusive display/input lease: only the root can designate a
+    // live process. Creating an off-screen Surface grants no device access.
+    func graphicsActive() {
+        return this.graphicsOwner.exists() and not this.graphicsOwner.closing and this.graphicsOwner.surface.exists() and this.graphicsOwner.surface.active
+    }
+    func grantGraphics(admin,oid) {
+        if admin!=this.registry.root() { return 0 }
+        candidate=null(Process)
+        if oid!=0 {
+            for job in this.active {
+                if this.registry.id(job)==oid and not job.closing and job.surface.exists() and job.surface.active { candidate=job; break }
+            }
+            if not candidate.exists() or not this.peripherals.display.exists() { return 0 }
+        }
+        if candidate!=this.graphicsOwner {
+            // Discard queued events from the prior focus before publishing.
+            for (i=0;i<8;i++) {
+                native.inputEvent(1)
+                native.inputEvent(2)
+            }
+            this.graphicsOwner=candidate
+        }
+        return 1
+    }
+    private func openSurface(job,width,height) {
+        if job.surface.exists() or width<1 or width>320 or height<1 or height>200 { return 0 }
+        reg=this.registry
+        admin=reg.root()
+        entries=reg.launchEntries()
+        positions=reg.launchPositions()
+        names=this.tree.launchNames()
+        snapshot=new RetireSnapshot(job,reg.policy(job))
+        surface=new Surface(width,height)
+        base=native.surfaceOpen(job.context,width,height)
+        if base==0 { return 0 }
+        try {
+            surface.attach(base)
+            reg.adopt(surface)
+            assert(this.tree.bind(admin,job,"surface",surface))
+            assert(reg.policy(surface).transfer(admin,job))
+            job.surface=surface
+        } catch failure {
+            assert(native.surfaceClose(job.context)==1)
+            reg.restoreLaunch(entries,positions)
+            this.tree.restoreLaunch(names)
+            snapshot.restore()
+            return 0
+        }
+        return base
+    }
+    private func closeSurface(job) {
+        if not job.surface.exists() { return true }
+        if this.graphicsOwner==job { this.graphicsOwner=null(Process) }
+        surface=job.surface
+        if surface.active {
+            if native.surfaceClose(job.context)!=1 { return false }
+            surface.active=false
+        }
+        // Physical close is idempotent; retry metadata cleanup without
+        // releasing any other mapping or allowing a stale surface to present.
+        reg=this.registry
+        names=this.tree.launchNames()
+        snapshot=new RetireSnapshot(job,reg.policy(job))
+        try {
+            assert(this.tree.unlink(reg.root(),job,"surface"))
+            assert(reg.retire(reg.root(),surface))
+        } catch failure {
+            this.tree.restoreLaunch(names)
+            snapshot.restore()
+            return false
+        }
+        job.surface=null(Surface)
+        return true
+    }
+    private func graphicsOp(t,op) {
+        job=t.job
+        if t.context!=job.context or job.closing { return 0 }
+        if op==260 {
+            if not job.messageReady() { return 0 }
+            w=native.messageRead(job.context,1)
+            wh=native.messageRead(job.context,2)
+            h=native.messageRead(job.context,3)
+            hh=native.messageRead(job.context,4)
+            if w>255 or wh>255 or h>255 or hh>255 { return 0 }
+            return this.openSurface(job,w+256*wh,h+256*hh)
+        }
+        if op==262 {
+            if this.closeSurface(job) { return 1 }
+            return 0
+        }
+        if this.graphicsOwner!=job or not this.graphicsActive() { return 0 }
+        if op==261 { return native.surfacePresent(job.context) }
+        if op==263 { return native.inputEvent(1) }
+        if op==264 { return native.inputEvent(2) }
+        if op==265 { return 320*65536+200 }
+        return 0
     }
     private func application(i) {
         key=string(i)
@@ -792,6 +910,7 @@ class Jobs {
             }
         }
         if not j.contextReleased {
+            if not this.closeSurface(j) { return false }
             j.closeEndpoint()
             j.releasePages()
             assert(native.taskRelease(j.context)==1)
@@ -843,6 +962,12 @@ class Jobs {
     }
     private func syscall(t,registry,screen,space,devices) {
         op=native.eventValue(t.context)
+        if op>=260 and op<=265 {
+            result=0
+            try { result=this.graphicsOp(t,op) } catch failure { result=0 }
+            t.answer(result)
+            return
+        }
         // Read metadata of any live, readable object using its registry ID.
         // This does not select an object or expose its Policy/actual pointer.
         if op==252 {

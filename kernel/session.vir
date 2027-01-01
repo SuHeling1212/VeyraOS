@@ -175,12 +175,18 @@ class Terminal extends . {
         }
         if #this.history>=32 { this.history=array.remove(this.history,0) }
         this.history=array.append(this.history,request)
+        if string.indexOf(request,"gui ")==0 {
+            io.println(jobs.grantGraphics(actor,fieldInteger(string.slice(request,4,#request))))
+            return
+        }
         if request=="draw" {
+            if jobs.graphicsActive() { throw "display leased" }
             peripherals.draw(reg,actor,this.selected)
             io.println("presented")
             return
         }
         if request=="keyboard" or request=="mouse" {
+            if jobs.graphicsActive() { throw "input leased" }
             io.println(peripherals.event(reg,actor,request))
             return
         }

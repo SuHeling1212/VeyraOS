@@ -278,7 +278,7 @@ if storageReady and native.catalogAvailable()==1 {
     try { applicationCatalog=new ApplicationCatalog() }
     catch failure { io.println("application catalog recovery") }
 }
-jobs=new Jobs(registry,tree,processes,apps,applicationCatalog)
+jobs=new Jobs(registry,tree,processes,apps,applicationCatalog,peripherals)
 terminals=registry.create("terminals")
 assert(tree.bind(root,root,"terminals",terminals))
 sessions=[new Terminal("primary"),new Terminal("secondary")]
@@ -326,7 +326,7 @@ while true {
     // A serial command owns its input stream. Only an explicit keyboard
     // session consumes raw keyboard events; otherwise leave them queued
     // for device readers, even between individual UART bytes.
-    if byte<0 and editing and keyboardEditing { byte=peripherals.keyByte(registry,root) }
+    if byte<0 and editing and keyboardEditing and not jobs.graphicsActive() { byte=peripherals.keyByte(registry,root) }
     if byte>=0 {
         if editing {
             if byte==3 { editing=false; keyboardEditing=false }

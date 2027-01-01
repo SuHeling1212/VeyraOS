@@ -1,0 +1,74 @@
+// Veyra native user ABI: application-facing drawing and input. No hardware
+// address or shared page index appears in the application's source.
+namespace graphics {
+    class Surface {
+        private first=0
+        private w=0
+        private h=0
+        init(width,height) {
+            if width<1 or width>320 or height<1 or height>200 or math.floor(width)!=width or math.floor(height)!=height {
+                throw "invalid surface dimensions"
+            }
+            // The message page may already belong to the application's IPC.
+            CPU.invoke(62001)
+            Shared.store(513,width%256)
+            Shared.store(514,math.floor(width/256))
+            Shared.store(515,height%256)
+            Shared.store(516,math.floor(height/256))
+            first=CPU.invoke(260)
+            if first==0 { throw "surface unavailable" }
+            this.first=first
+            this.w=width
+            this.h=height
+        }
+        public func width() { return this.w }
+        public func height() { return this.h }
+        public func isOpen() { return this.first!=0 }
+        private func checkColor(color) {
+            if color<0 or color>16777215 or math.floor(color)!=color { throw "invalid RGB" }
+        }
+        private func checkPosition(x,y) {
+            if this.first==0 or x<0 or y<0 or x>=this.w or y>=this.h or math.floor(x)!=x or math.floor(y)!=y { throw "invalid pixel position" }
+        }
+        public func pixel(x,y,color) {
+            this.checkPosition(x,y)
+            this.checkColor(color)
+            Shared.store(this.first*512+y*this.w+x,color)
+        }
+        public func getPixel(x,y) {
+            this.checkPosition(x,y)
+            return Shared.load(this.first*512+y*this.w+x)
+        }
+        public func fill(color) {
+            if this.first==0 { throw "surface closed" }
+            this.checkColor(color)
+            for (i=0;i<this.w*this.h;i++) { Shared.store(this.first*512+i,color) }
+        }
+        public func present() {
+            return this.first!=0 and CPU.invoke(261)==1
+        }
+        public func close() {
+            if this.first==0 { return true }
+            if CPU.invoke(262)!=1 { return false }
+            this.first=0
+            return true
+        }
+        public func focused() {
+            return this.first!=0 and CPU.invoke(265)>0
+        }
+        public func keyboard() { return CPU.invoke(263) }
+        public func mouse() { return CPU.invoke(264) }
+    }
+    // Raw virtio event decoding: zero means no event (including SYN_REPORT).
+    func eventType(packet) { return math.floor(packet/281474976710656) }
+    func eventCode(packet) { return math.floor(packet/4294967296)%65536 }
+    func eventValue(packet) {
+        value=packet%4294967296
+        if value>=2147483648 { return value-4294967296 }
+        return value
+    }
+    func rgb(r,g,b) {
+        if r<0 or r>255 or g<0 or g>255 or b<0 or b>255 or math.floor(r)!=r or math.floor(g)!=g or math.floor(b)!=b { throw "invalid RGB component" }
+        return r*65536+g*256+b
+    }
+}
