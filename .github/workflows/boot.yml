@@ -41,3 +41,5 @@ jobs:
         run: VIRELC=compiler/virelc VEYRA_EL1_HEAP=1 VEYRA_RAM_MIB=320 VEYRA_CPUS=4 python3 tests/capacity.py
       - if: matrix.opt == 2
         run: VIRELC=compiler/virelc VEYRA_CPUS=4 python3 tests/launch_oom.py
+      - if: matrix.opt == 2
+        run: VIRELC=compiler/virelc VEYRA_CPUS=4 python3 tests/retire_oom.py

@@ -48,6 +48,12 @@ class . {
         this.sequence=revision
     }
 
+    func retireEpoch() { return this.epoch.version }
+    func restoreRetireState(targets,date,revision,epochVersion) {
+        this.restoreLaunchState(targets,date,revision)
+        this.epoch.version=epochVersion
+    }
+
     // Only live EL0 selections retain a value. Paths and ACL edges do not.
     private readers=0
     private heldText=""
@@ -243,6 +249,10 @@ class Policy {
     }
     func launchGrants() { return this.grants }
     func restoreLaunchGrants(grants) { this.grants=grants }
+    func restoreRetirePolicy(owner,grants) {
+        this.owner=owner
+        this.grants=grants
+    }
     func holder() { return this.owner }
     func accessList() {
         durable=array.empty(Grant)
@@ -262,6 +272,33 @@ class Policy {
         actor.rememberTarget(this.target)
         this.target.changed()
         return true
+    }
+}
+// A rollback record prepared before retirement touches any shared state.
+// Retain original immutable arrays and direct object references, not inverse
+// operations which would need memory themselves during an OOM.
+class RetireSnapshot {
+    node=null(.)
+    acl=null(Policy)
+    private targets=array.empty(.)
+    private grants=array.empty(Grant)
+    private owner=null(.)
+    private edited=0
+    private revision=0
+    private epochVersion=0
+    init(node,acl) {
+        this.node=node
+        this.acl=acl
+        this.targets=node.related()
+        this.grants=acl.launchGrants()
+        this.owner=acl.holder()
+        this.edited=node.modified()
+        this.revision=node.revision()
+        this.epochVersion=node.retireEpoch()
+    }
+    func restore() {
+        this.acl.restoreRetirePolicy(this.owner,this.grants)
+        this.node.restoreRetireState(this.targets,this.edited,this.revision,this.epochVersion)
     }
 }
 // Detached snapshot. No live references or ACL enumeration.
@@ -395,26 +432,55 @@ class Registry {
         oid=this.id(obj)
         if oid<=1 { return false }
         if not this.resolve(actor,oid,3).exists() { return false }
-        // Drop incoming references before walking outgoing edges (self grants).
-        this.policy(obj).releaseTarget()
-        affected=obj.related()
-        for target in affected {
-            this.policy(target).detach(obj,this.system)
+        // Collect every potentially affected principal/target BEFORE making
+        // changes. Incoming edges include owner and all grant actors; outgoing
+        // reverse edges include every policy where the dying node is actor.
+        acl=this.policy(obj)
+        nodes=array.empty(.)
+        nodes=array.append(nodes,obj)
+        if acl.holder()!=obj { nodes=array.append(nodes,acl.holder()) }
+        for grant in acl.launchGrants() {
+            if not array.contains(nodes,grant.actor) { nodes=array.append(nodes,grant.actor) }
         }
-        // Compact storage while keeping every surviving external ID unchanged.
-        atIndex=this.positions[string(oid)]
-        tail=#this.entries-1
-        if atIndex!=tail {
-            moved=this.entries[tail]
-            this.entries[atIndex]=moved
-            this.positions[string(moved.oid)]=atIndex
+        for target in obj.related() {
+            if not array.contains(nodes,target) { nodes=array.append(nodes,target) }
         }
-        this.entries=array.remove(this.entries,tail)
-        this.positions=map.remove(this.positions,string(oid))
-        obj.changed()
+        snapshots=array.empty(RetireSnapshot)
+        for node in nodes { snapshots=array.append(snapshots,new RetireSnapshot(node,this.policy(node))) }
+        entries=this.entries
+        positions=this.positions
+        try {
+            // Drop incoming references before walking outgoing edges (self grants).
+            acl.releaseTarget()
+            affected=obj.related()
+            for target in affected {
+                this.policy(target).detach(obj,this.system)
+            }
+            // Compact storage while keeping every surviving external ID unchanged.
+            atIndex=this.positions[string(oid)]
+            tail=#this.entries-1
+            if atIndex!=tail {
+                moved=this.entries[tail]
+                this.entries[atIndex]=moved
+                this.positions[string(moved.oid)]=atIndex
+            }
+            this.entries=array.remove(this.entries,tail)
+            this.positions=map.remove(this.positions,string(oid))
+            obj.changed()
+        } catch failure {
+            // These restores are only field assignments. In particular, do not
+            // allocate a new ACL or attempt to recreate a destroyed object.
+            this.entries=entries
+            this.positions=positions
+            for snapshot in snapshots { snapshot.restore() }
+            throw failure
+        }
+        // Irreversible identity destruction happens only after all operations
+        // that may allocate and all policy changes have succeeded.
         obj.destroy()
         return true
     }
+
 }
 
 // ObjectTree entries store identities, never direct access grants.

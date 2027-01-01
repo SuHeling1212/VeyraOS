@@ -498,3 +498,5 @@ Virel 的实验性 EL1 分配失败现可抛出无需再分配内存的 `kernel 
 `Execution` 的共同只读方法为 `executionState()` 和 `isActive()`，可在终端使用 `field executionState` 与 `field active` 查看。Application 是执行定义，Process 和 Thread 是实例；启动、暂停、结束、等待依旧由有权限的调度接口执行，而不暴露无权限的通用操作。Application 的状态为 defined、active=false；Process 的 active 表示未结束且未暂停；Thread ready/waiting/paused/exited/failed 表示调度可观察状态，并不把 ready 误称正在占用 CPU。
 
 旧版根描述中的 Resource 名称和经过验证的旧 manifest 只在磁盘边界接受，挂载成功后重写为 System 根描述；旧 graph2/graph3 的 Resource 数据节点读为实际 `.` 类型，并在后续同步时自然保存新类型名。未知根描述仍拒绝加载。
+
+对象退休事务在修改前保存所有受影响节点的反向引用、权限所有者与授权数组、时间与版本及持久化 epoch，并保留原注册表。发生 EL1 OOM 时只通过字段赋值恢复原值；最终提交后才不可逆地销毁身份。`tests/retire_oom.py` 在真实内存耗尽时分别覆盖进入授权清理后、出向权限解除后、注册表压缩后和版本变更后，验证旧对象/权限/OID/epoch 仍一致，重试成功。此测试不声称整个进程退出路径已完全异常安全。
