@@ -51,6 +51,12 @@ if test "${VEYRA_TEST_EXIT_OOM:-0}" = 1; then
     python3 tests/exit_oom_inject.py build/check/loader.vir
     entry=build/check/main.vir
 fi
+if test "${VEYRA_TEST_ASYNC_DISPATCH:-0}" = 1; then
+    mkdir -p build/check
+    cp kernel/*.vir build/check/
+    sed -e '/^discardPaste=false/a overlapSeen=false' -e '/jobs.tick(registry,devices,console,screen,Persistent,byte<0)/a\    if not overlapSeen and native.overlapRefills()>0 { overlapSeen=true; io.println("async refill observed") }' kernel/main.vir >build/check/main.vir
+    entry=build/check/main.vir
+fi
 if test "${VEYRA_TEST_GC:-0}" = 1; then
     mkdir -p build/check
     cp kernel/*.vir build/check/

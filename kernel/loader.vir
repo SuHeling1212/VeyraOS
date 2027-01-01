@@ -369,6 +369,10 @@ class RunQueue {
 class DispatchSlot {
     thread=null(Thread)
     result=0
+    done=false
+    // The per-core work array reuses the same small record type.
+    index=-1
+    served=0
 }
 class Jobs {
     foreground=null(Process)
@@ -376,6 +380,7 @@ class Jobs {
     private active=array.empty(Process)
     private lanes=array.empty(RunQueue)
     private dispatch=array.empty(DispatchSlot)
+    private workers=array.empty(DispatchSlot)
     private emptyResults=[]
     private exitMessage="app exited"
     private failedMessage="app rejected"
@@ -392,7 +397,10 @@ class Jobs {
         this.processes=processes
         this.apps=apps
         width=native.schedulerWidth()
-        for (core=0;core<width;core++) { this.lanes=array.append(this.lanes,new RunQueue()) }
+        for (core=0;core<width;core++) {
+            this.lanes=array.append(this.lanes,new RunQueue())
+            this.workers=array.append(this.workers,new DispatchSlot())
+        }
         budget=width
         if width>1 { budget=4*width }
         for (i=0;i<budget;i++) { this.dispatch=array.append(this.dispatch,new DispatchSlot()) }
@@ -1004,6 +1012,14 @@ class Jobs {
         }
         this.finish(j,registry,space,status)
     }
+    private func nextDispatch(index,count) {
+        while index<count {
+            t=this.dispatch[index].thread
+            if t.exists() and t.job.exists() and not t.job.closing and not t.job.paused and t.result==0 and t.runNext.exists() { return index }
+            index++
+        }
+        return count
+    }
     func tick(registry,devices,console,screen,space,idle) {
         delay=10
         for job in this.active {
@@ -1030,6 +1046,7 @@ class Jobs {
                 if lane.delay<delay { delay=lane.delay }
                 if nextThread.exists() {
                     this.dispatch[count].thread=nextThread
+                    this.dispatch[count].done=false
                     count++
                     break
                 }
@@ -1040,32 +1057,85 @@ class Jobs {
             if idle and delay>0 { native.waitIRQ(delay*62500,1) }
             return
         }
-        // All bookkeeping stays on the primary. No unmap, destruction or
-        // object call may run while a secondary still owns a user context.
-        for (i=1;i<count;i++) {
-            if i%width!=0 {
-                task=this.dispatch[i].thread
-                assert(native.queueCore(i%width,task.context,task.job.quantum)==1)
+        // The selected round is bounded as before, but each secondary may
+        // finish and start another user slice independently. Only a kernel
+        // event which may mutate shared mappings/objects forces quiescence.
+        next=0
+        processed=0
+        for worker in this.workers { worker.index=-1; worker.served=0 }
+        while processed<count {
+            barrier=false
+            while true {
+                busy=0
+                // First observe all completed slices before considering refill.
+                for (cpu=1;cpu<width;cpu++) {
+                    worker=this.workers[cpu]
+                    if worker.index>=0 {
+                        if native.queueReady(cpu)==1 {
+                            slot=this.dispatch[worker.index]
+                            slot.result=native.queueResult(slot.thread.context)
+                            slot.done=true
+                            worker.index=-1
+                            worker.served++
+                            if slot.result!=1 and slot.result!=2 { barrier=true }
+                        } else { busy++ }
+                    }
+                }
+                if barrier { break }
+                // Select CPU0's next candidate before filling idle cores.
+                // After an earlier barrier a selected sibling may have died.
+                next=this.nextDispatch(next,count)
+                primary=-1
+                if next<count { primary=next; next++ }
+                for (cpu=1;cpu<width;cpu++) {
+                    worker=this.workers[cpu]
+                    if worker.index>=0 { continue }
+                    next=this.nextDispatch(next,count)
+                    if next==count { break }
+                    task=this.dispatch[next].thread
+                    assert(native.queueCore(cpu,task.context,task.job.quantum)==1)
+                    assert(native.startQueue(cpu)==1)
+                    if worker.served>0 { native.recordOverlapRefill(cpu) }
+                    worker.index=next
+                    next++
+                    busy++
+                }
+                if primary>=0 {
+                    slot=this.dispatch[primary]
+                    slot.result=native.resume(slot.thread.context,slot.thread.job.quantum)
+                    slot.done=true
+                    if slot.result!=1 and slot.result!=2 { barrier=true; break }
+                } else {
+                    if next>=count and busy==0 { break }
+                    if busy>0 { native.waitCoreEvent() }
+                }
             }
-        }
-        for (cpu=1;cpu<width and cpu<count;cpu++) { assert(native.startQueue(cpu)==1) }
-        for (primary=0;primary<count;primary+=width) {
-            task=this.dispatch[primary].thread
-            this.dispatch[primary].result=native.resume(task.context,task.job.quantum)
-        }
-        for (secondary=1;secondary<width and secondary<count;secondary++) {
-            assert(native.joinQueue(secondary)==1)
-        }
-        for (k=1;k<count;k++) {
-            if k%width!=0 { this.dispatch[k].result=native.queueResult(this.dispatch[k].thread.context) }
-        }
-        for (n=0;n<count;n++) {
-            task=this.dispatch[n].thread
-            event=this.dispatch[n].result
-            // Drop the temporary strong reference before exit/retirement.
-            this.dispatch[n].thread=null(Thread)
-            this.dispatch[n].result=0
-            this.complete(task,event,registry,devices,console,screen,space)
+            // Mapping changes, task release, grants and device operations
+            // still execute only after every active secondary is quiescent.
+            for (cpu=1;cpu<width;cpu++) {
+                worker=this.workers[cpu]
+                if worker.index<0 { continue }
+                assert(native.joinQueue(cpu)==1)
+                slot=this.dispatch[worker.index]
+                slot.result=native.queueResult(slot.thread.context)
+                slot.done=true
+                worker.index=-1
+                worker.served++
+            }
+            // Preserve original round order for observable kernel events.
+            // Unexecuted entries are not dropped at a barrier: the next
+            // iteration still visits them, unless retired/paused meanwhile.
+            while processed<next {
+                slot=this.dispatch[processed]
+                task=slot.thread
+                event=slot.result
+                executed=slot.done
+                slot.thread=null(Thread)
+                slot.result=0
+                slot.done=false
+                processed++
+                if executed { this.complete(task,event,registry,devices,console,screen,space) }
+            }
         }
     }
 }

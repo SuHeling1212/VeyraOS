@@ -279,6 +279,26 @@ U virel_u64_1_startQueue(U i) {
     __asm__ volatile("stlr %0,[%1]; dsb ish; sev"::"r"(4UL),"r"(CORE(i)):"memory");
     return 1;
 }
+// Observe a single secondary without waiting for the other cores. The
+// acquire load pairs with its release of state=1 after writing the result.
+U virel_u64_1_queueReady(U i) {
+    return i>0&&i<4&&coreState(i)==1;
+}
+U virel_u64_0_waitCoreEvent(void) {
+    __asm__ volatile("wfe":::"memory");
+    return 1;
+}
+// Diagnostic: count a re-dispatch after a core has already finished a slice
+// in the same round while another secondary still owns a user context.
+U virel_u64_1_recordOverlapRefill(U i) {
+    if(!i||i>3||coreState(i)!=4) return 0;
+    for(U peer=1;peer<4;peer++) if(peer!=i&&coreState(peer)==4) {
+        WORD(CORE(0)+40)++;
+        return 1;
+    }
+    return 0;
+}
+U virel_u64_0_overlapRefills(void) { return WORD(CORE(0)+40); }
 U virel_u64_1_joinQueue(U i) {
     if(i<1 || i>3) return 0;
     while(coreState(i)==4) __asm__ volatile("wfe":::"memory");
