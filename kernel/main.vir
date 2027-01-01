@@ -1,3 +1,4 @@
+import "session.vir"
 import "bootstrap.vir"
 import "inspection.vir"
 import "board.vir"
@@ -264,6 +265,15 @@ mountClasses(registry,tree,classes,bootstrap.manifest())
 assert(tree.lookup(root,".classes.Root").type()=="Class")
 checkData(registry,root)
 jobs=new Jobs(registry,tree,processes,apps)
+terminals=registry.create("terminals")
+assert(tree.bind(root,root,"terminals",terminals))
+sessions=[new Terminal("primary"),new Terminal("secondary")]
+for session in sessions {
+    registry.adopt(session)
+    assert(tree.bind(root,terminals,session.name(),session))
+}
+currentSession=sessions[0]
+editing=false
 assert(tree.lookup(root,".")==root)
 assert(tree.lookup(root,".devices.serial")==screen)
 assert(tree.relative(root,hardware,"serial")==screen)
@@ -294,7 +304,19 @@ discardPaste=false
 while true {
     byte=devices.read(console,root)
     if byte>=0 {
-        if discardPaste {
+        if editing {
+            if byte==3 { editing=false }
+            if currentSession.input(byte) {
+                editing=false
+                try {
+                    currentSession.command(root,registry,tree,jobs,screen,storageReady)
+                    if currentSession.active.exists() {
+                        foreground=currentSession.active
+                        foreground.focus(true)
+                    }
+                } catch commandError { io.println(commandError) }
+            }
+        } else if discardPaste {
             if byte==29 { discardPaste=false; io.println("detached") }
         } else if foreground.exists() {
             // Bound UART work so a paste cannot starve runnable tasks.
@@ -332,7 +354,10 @@ while true {
             recipient=null(Process)
         } else if pending {
             pending=false
-            if command==33 {
+            if command==0 and (byte==58 or byte==59) {
+                currentSession=sessions[byte-58]
+                editing=true
+            } else if command==33 {
                 if byte==114 or byte==111 or byte==115 { powerControl(byte,Persistent,storageReady) }
                 else { io.println("unknown power command") }
             } else if byte>=48 and byte<=57 {
@@ -386,4 +411,5 @@ while true {
     }
     jobs.foreground=foreground
     jobs.tick(registry,devices,console,screen,Persistent,byte<0)
+    for terminal in sessions { terminal.pollExit() }
 }

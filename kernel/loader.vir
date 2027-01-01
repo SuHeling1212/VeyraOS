@@ -5,7 +5,9 @@ import "graph.vir"
 import "drivers.vir"
 
 // Console jobs use disk slots. Nested instances have a parent-local port.
+class Completion { status=0 }
 class Process extends Resource {
+    completion=new Completion()
     public func persistentActor() { return false }
     context=0
     slot=0
@@ -532,6 +534,7 @@ class Jobs {
                 if attached.exists() and attached.parentJob==j { this.finish(attached,registry,space,3) }
             }
         }
+        j.completion.status=status
         this.notifyParent(j,status)
         this.active=array.remove(this.active,array.indexOf(this.active,j))
         i=#this.threads

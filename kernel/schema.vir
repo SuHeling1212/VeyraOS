@@ -78,8 +78,8 @@ func instantiate(kind,name,input) {
     // K19 tags are accepted only at the disk boundary.
     if kind=="Document" { kind="Object" }
     if kind=="AppRecord" { kind="String" }
-    if kind=="Binary" { return new Binary(name,input.getBytes()) }
     obj=null(Resource)
+    if kind=="Binary" { obj=new Binary(name,input.getBytes()); return obj }
     if kind=="Resource" { obj=new Resource(name) }
     else if kind=="User" {
         if input.get()!="2" { throw "invalid archived record" }

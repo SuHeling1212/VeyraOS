@@ -1,0 +1,157 @@
+import "schema.vir"
+import "objects.vir"
+import "inspection.vir"
+import "loader.vir"
+import "drivers.vir"
+
+// Evaluate bounded integer literals and exact arithmetic. No native code or IO.
+class Arithmetic {
+    private tokens=[]
+    private pos=0
+    private depth=0
+    private func peek() {
+        while this.pos<#this.tokens and this.tokens[this.pos]==32 { this.pos++ }
+        if this.pos==#this.tokens { return -1 }
+        return this.tokens[this.pos]
+    }
+    private func primary() {
+        first=this.peek()
+        if first==40 {
+            this.pos++
+            this.depth++
+            if this.depth>16 { throw "nesting limit" }
+            inner=this.sum()
+            if this.peek()!=41 { throw "missing )" }
+            this.pos++
+            this.depth--
+            return inner
+        }
+        if first<48 or first>57 { throw "expected integer" }
+        n=0
+        while this.pos<#this.tokens {
+            digit=this.tokens[this.pos]
+            if digit<48 or digit>57 { break }
+            n=n*10+(digit-48)
+            this.pos++
+        }
+        return n
+    }
+    private func power() {
+        sign=1
+        if this.peek()==45 { sign=-1; this.pos++ }
+        base=this.primary()
+        if this.peek()==42 and this.pos+1<#this.tokens and this.tokens[this.pos+1]==42 {
+            this.pos+=2
+            exponent=this.primary()
+            if exponent<0 or exponent>256 or math.floor(exponent)!=exponent or #string(base)>128 { throw "power limit" }
+            base=base ** exponent
+        }
+        return sign*base
+    }
+    private func product() {
+        result=this.power()
+        while this.peek()==42 or this.peek()==47 {
+            op=this.peek()
+            this.pos++
+            rhs=this.power()
+            if op==42 { result=result*rhs }
+            else {
+                if rhs==0 { throw "divide by zero" }
+                result=result/rhs
+            }
+        }
+        return result
+    }
+    private func sum() {
+        result=this.product()
+        while this.peek()==43 or this.peek()==45 {
+            op=this.peek()
+            this.pos++
+            rhs=this.product()
+            if op==43 { result=result+rhs }
+            else { result=result-rhs }
+        }
+        return result
+    }
+    func evaluate(text) {
+        this.tokens=string.encode(text)
+        if #this.tokens>128 { throw "expression too long" }
+        this.pos=0
+        this.depth=0
+        answer=this.sum()
+        if this.peek()!= -1 { throw "unexpected token" }
+        return answer
+    }
+}
+class Terminal extends Resource {
+    private selected=1
+    private line=[]
+    private history=[""]
+    private evaluator=new Arithmetic()
+    private result=0
+    active=null(Process)
+    private launched=false
+    func pollExit() {
+        if this.launched and not this.active.exists() {
+            this.launched=false
+            this.exitStatus=this.completion.status
+        }
+    }
+    private completion=null(Completion)
+    exitStatus=0
+    init(label) { super(label); this.history=array.fill(0,"") }
+    public func persistentActor() { return false }
+    func selection() { return this.selected }
+    func input(byte) {
+        if byte==3 { this.line=array.fill(0,0); return false }
+        if byte==8 or byte==127 {
+            if #this.line>0 { this.line=array.remove(this.line,#this.line-1) }
+            return false
+        }
+        if byte==13 or byte==10 { return true }
+        if byte>=32 and byte<=126 and #this.line<256 { this.line=array.append(this.line,byte) }
+        return false
+    }
+    func command(actor,reg,tree,jobs,screen,online) {
+        if not reg.resolve(actor,reg.id(this),2).exists() { throw "terminal denied" }
+        request=string.decode(this.line)
+        this.line=array.fill(0,0)
+        if request=="history" {
+            for previous in this.history { io.println(previous) }
+            return
+        }
+        if #this.history>=32 { this.history=array.remove(this.history,0) }
+        this.history=array.append(this.history,request)
+        if request=="status" { io.println(this.exitStatus); return }
+        if request=="ans" { io.println(this.result); return }
+        if string.indexOf(request,"=")==0 {
+            this.result=this.evaluator.evaluate(string.slice(request,1,#request))
+            io.println(this.result)
+            return
+        }
+        if string.indexOf(request,"install ")==0 {
+            parts=string.split(request," ")
+            if #parts!=4 or actor!=reg.root() { throw "install denied" }
+            io.println(jobs.installName(actor,parts[1],fieldInteger(parts[2]),fieldInteger(parts[3])))
+            return
+        }
+        start=reg.resolve(actor,this.selected,1)
+        if string.indexOf(request,"run ")==0 {
+            if not online or this.active.exists() { throw "launch unavailable" }
+            app=tree.lookup(actor,".applications."+string.slice(request,4,#request))
+            job=jobs.execute(actor,reg.id(app),screen,reg.id(this))
+            if not job.exists() { throw "launch failed" }
+            this.active=job
+            this.completion=job.completion
+            this.launched=true
+            this.exitStatus=0
+            io.println(reg.id(job))
+            return
+        }
+        target=tree.relative(actor,start,request)
+        info=reg.metadata(actor,reg.id(target))
+        if not info.exists() { throw "object unavailable" }
+        this.selected=info.oid
+        io.println(info.kind+" "+info.label+" #"+string(info.oid)+" rev "+string(info.revision))
+    }
+}
