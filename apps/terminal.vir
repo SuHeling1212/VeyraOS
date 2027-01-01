@@ -1,0 +1,147 @@
+func sendText(text) {
+    data=string.encode(text)
+    Shared.store(512,#data)
+    for (i=0;i<#data;i++) { Shared.store(513+i,data[i]) }
+}
+func receiveText() {
+    length=Shared.load(512)
+    data=array.fill(length,0)
+    for (i=0;i<length;i++) { data[i]=Shared.load(513+i) }
+    return string.decode(data)
+}
+// A small VT100 client. Never emit control characters from stored objects.
+func out(text) {
+    if #string.encode(text)>511 {
+        mid=math.floor(#text/2)
+        out(string.slice(text,0,mid))
+        out(string.slice(text,mid,#text))
+    } else {
+        sendText(text)
+        assert(CPU.invoke(26)==1)
+    }
+}
+func esc(code) { return string.fromCodePoint(27)+"["+code }
+func atRow(row,col) { return esc(string(row)+";"+string(col)+"H") }
+func glyph(c) {
+    if c<32 or (c>=127 and c<=159) { return "?" }
+    return string.fromCodePoint(c)
+}
+func width(c) {
+    if c>=4352 { return 2 }
+    return 1
+}
+func clip(text,limit) {
+    result=""
+    used=0
+    for (i=0;i<#text;i++) {
+        c=string.codePointAt(text,i)
+        used=used+width(c)
+        if used>limit { break }
+        result=result+glyph(c)
+    }
+    return result
+}
+func key() {
+    b=CPU.invoke(28)
+    if b==27 {
+        if CPU.invoke(28)!=91 { return 0 }
+        return 1114048+CPU.invoke(28)
+    }
+    if b<128 { return b }
+    if b<194 or b>244 { return 0 }
+    n=1
+    v=b-192
+    if b>=224 { n=2; v=b-224 }
+    if b>=240 { n=3; v=b-240 }
+    for (i=0;i<n;i++) {
+        t=CPU.invoke(28)
+        if t<128 or t>191 { return 0 }
+        v=v*64+t-128
+    }
+    if (n==2 and v<2048) or (n==3 and v<65536) or v>1114111 or (v>=55296 and v<=57343) { return 0 }
+    return v
+}
+func line(text) { out(text+"\r\n") }
+func accent(text) { return esc("96m")+text+esc("0m") }
+func banner() {
+    out(esc("2J")+atRow(1,1))
+    line(esc("1;96m")+"  VEYRA"+esc("0m")+"   Terminal    /    ARM64")
+    line(esc("90m")+"  Local objects    |    help for commands    |    Up for history"+esc("0m"))
+    line("")
+}
+func execute(cmd) {
+    if cmd=="clear" { banner(); return }
+    if cmd=="help" {
+        line("  ls                 List saved objects")
+        line("  write NAME TEXT    Create or update a string")
+        line("  read NAME          Show its contents")
+        line("  clear   exit       Clear screen or leave")
+        return
+    }
+    if cmd=="ls" {
+        i=0
+        while true {
+            Shared.store(512,i)
+            if CPU.invoke(164)!=1 { break }
+            line(accent("  + ")+clip(receiveText(),1024))
+            i++
+        }
+        if i==0 { line("  No objects yet.") }
+        return
+    }
+    parts=string.split(cmd," ")
+    if #parts<2 { line("  Try help."); return }
+    path=parts[1]
+    if #path==0 { line("  Name required."); return }
+    sendText(path)
+    if parts[0]=="read" {
+        if CPU.invoke(163)==0 { line("  Not available."); return }
+        if CPU.invoke(14)==1 { line("  "+clip(receiveText(),1024)) }
+        else { line("  Cannot read text.") }
+    } else if parts[0]=="write" and #parts>=3 {
+        body=string.slice(cmd,7+#path,#cmd)
+        if CPU.invoke(162)==0 {
+            sendText(path)
+            if CPU.invoke(160)==0 { line("  Cannot create."); return }
+        }
+        sendText(body)
+        if CPU.invoke(15)!=1 { line("  Write failed.") }
+        else if CPU.invoke(92)==1 { line(esc("92m")+"  Saved  "+esc("0m")+path); return }
+        else { line("  Close failed."); return }
+    } else { line("  Try help."); return }
+    if CPU.invoke(92)!=1 { line("  Close failed.") }
+}
+for (page=1;page<=8;page++) { assert(CPU.invoke(62000+page)==1) }
+banner()
+history=array.fill(0,"")
+prompt=accent("  > " )
+out(prompt)
+cmd=""
+pos=0
+while true {
+    k=key()
+    if k==13 or k==10 {
+        if #cmd==0 { continue }
+        line("")
+        if cmd=="exit" { break }
+        if #history==32 { history=array.remove(history,0) }
+        history=array.append(history,cmd)
+        execute(cmd)
+        cmd=""
+        pos=#history
+        out(prompt)
+    } else if k==3 or k==8 or k==127 or k==1114113 or k==1114114 {
+        if k==3 { cmd=""; pos=#history }
+        if (k==8 or k==127) and #cmd>0 { cmd=string.slice(cmd,0,#cmd-1) }
+        if k==1114113 and pos>0 { pos--; cmd=history[pos] }
+        if k==1114114 and pos<#history {
+            pos++
+            cmd=""
+            if pos<#history { cmd=history[pos] }
+        }
+        out("\r"+esc("2K")+prompt+cmd)
+    } else if k>=32 and (k<127 or k>=160) and k<=1114111 {
+        ch=glyph(k)
+        if #string.encode(cmd+ch)<=72 { cmd=cmd+ch; out(ch) }
+    }
+}
