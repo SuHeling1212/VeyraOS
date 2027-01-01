@@ -74,6 +74,14 @@ func inspectObjects() {
 }
 assert(CPU.invoke(13)==0)
 assert(CPU.invoke(62001)==1)
+selfId=CPU.invoke(7)
+assert(selfId>1)
+assert(request(252,string(selfId)+":type")==1 and receiveText()=="Process")
+assert(request(252,string(selfId)+":access")==1 and receiveText()=="1")
+assert(request(252,string(selfId)+":ownerId")==0)
+assert(request(252,"1:type")==0)
+assert(request(252,"9999999999999999999:type")==0)
+assert(request(252,"0:type")==0)
 inspectObjects()
 func typedData() {
     if request(162,"Typed.Number")==0 {

@@ -1,5 +1,7 @@
 import "channel.vir"
 import "records.vir"
+import "schema.vir"
+import "inspection.vir"
 import "objects.vir"
 import "graph.vir"
 import "drivers.vir"
@@ -493,6 +495,9 @@ class Jobs {
         }
         j=new Process(slot,ctx)
         registry.adopt(j)
+        // A process can inspect its own detached metadata but cannot manage
+        // its lifecycle or grant itself additional rights.
+        assert(registry.policy(j).set(registry.root(),j,1))
         j.applicationId=registry.id(this.application(slot))
         assert(this.tree.bind(registry.root(),this.processes,"p"+string(registry.id(j)),j))
         assert(registry.policy(screen).set(registry.root(),j,2))
@@ -514,6 +519,7 @@ class Jobs {
     }
     private func attachThread(t) {
         this.registry.adopt(t)
+        assert(this.registry.policy(t).set(this.registry.root(),t.job,1))
         assert(this.tree.bind(this.registry.root(),t.job,"t"+string(t.context),t))
         for (core=1;core<#this.lanes;core++) {
             if this.lanes[core].size()<this.lanes[t.lane].size() { t.lane=core }
@@ -602,6 +608,24 @@ class Jobs {
     }
     private func syscall(t,registry,screen,space,devices) {
         op=native.eventValue(t.context)
+        // Read metadata of any live, readable object using its registry ID.
+        // This does not select an object or expose its Policy/actual pointer.
+        if op==252 {
+            result=0
+            if t.job.messageReady() {
+                try {
+                    request=messageText(t.job.context,511)
+                    pos=string.indexOf(request,":")
+                    if pos>0 {
+                        oid=fieldInteger(string.slice(request,0,pos))
+                        field=string.slice(request,pos+1,#request)
+                        result=returnText(t.job.context,metadataField(registry,t.job,oid,field),511)
+                    }
+                } catch err { result=0 }
+            }
+            t.answer(result)
+            return
+        }
         // Extended launch and per-parent ports. Input words are untrusted.
         if op>=240 and op<=245 {
             if not t.job.messageReady() { t.answer(0); return }

@@ -33,7 +33,7 @@ Binary 以原始字节持久化。数值二进制交换使用带符号十进制�
 
 公共数据类实际包含 String、Number、Boolean、Binary、Array、Map 和 Object；旧 Value 记录按存储类型恢复为对应类。类清单接受已知旧版根描述符，只有对象盘校验通过后才升级副本。内部 graph3 记录格式不变，升级前仍应备份。
 
-EL0 已选对象支持 `CPU.invoke(165)`：第 1 个共享页放入 UTF-8 字段名，返回 `id`、`stableId`、`name`、`type`、`revision`、`access`、`persistent`、`createdAt`、`modifiedAt` 或 `timeKnown` 的文本；`ownerId` 仅所有者或根可读。未知时间为 -1，读取不修改版本。拒绝或无权读取返回 0。
+EL0 已选对象支持 `CPU.invoke(165)`：第 1 个共享页放入 UTF-8 字段名，返回 `id`、`stableId`、`name`、`type`、`revision`、`access`、`persistent`、`createdAt`、`modifiedAt` 或 `timeKnown` 的文本；`ownerId` 仅所有者或根可读。未知时间为 -1，读取不修改版本。拒绝或无权读取返回 0。`CPU.invoke(252)` 使用 `OID:字段名` 查询任何当前可读对象的元信息，不依赖持久化对象选择。进程获得自身和所属线程的只读元信息授权，仍由根管理其生命周期。
 
 新增对象接口仍限定在调用者安装空间，路径沿用 160–164 的规则：
 
