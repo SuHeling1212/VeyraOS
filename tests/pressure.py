@@ -1,6 +1,6 @@
 import os,subprocess as sp,signal
 for ram in (320,512,1024):
-    sp.run(['./build.sh'],env=dict(os.environ,VEYRA_RAM_MIB=str(ram),VEYRA_PRESSURE='1'),check=True)
+    sp.run(['./build.sh'],env=dict(os.environ,VEYRA_EL1_HEAP="0",VEYRA_RAM_MIB=str(ram),VEYRA_PRESSURE='1'),check=True)
     with sp.Popen(['./run.sh'],stdin=sp.PIPE,stdout=sp.PIPE) as vm:
         try:
             signal.signal(signal.SIGALRM,lambda *_: (_ for _ in ()).throw(TimeoutError()))

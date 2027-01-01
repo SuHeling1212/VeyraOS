@@ -8,6 +8,12 @@ jobs:
     strategy:
       matrix:
         opt: [0, 1, 2, 3]
+        heap: [0, 1]
+      fail-fast: false
+    env:
+      VIRELC: compiler/virelc
+      OPT: ${{ matrix.opt }}
+      VEYRA_EL1_HEAP: ${{ matrix.heap }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
@@ -32,18 +38,17 @@ jobs:
       - if: matrix.opt == 2
         run: VIRELC=compiler/virelc VEYRA_CPUS=4 VEYRA_ROUNDS=100 python3 tests/soak.py
       - run: VIRELC=compiler/virelc OPT=${{ matrix.opt }} VEYRA_TEST_SMP=1 ./build.sh && VEYRA_CPUS=4 python3 tests/boot.py
-      - if: matrix.opt == 2
-        run: VIRELC=compiler/virelc python3 tests/pressure.py
-      - run: VIRELC=compiler/virelc OPT=${{ matrix.opt }} python3 tests/kernelheap.py
-      - if: matrix.opt == 2
-        run: VIRELC=compiler/virelc VEYRA_EL1_HEAP=1 ./build.sh && VIRELC=compiler/virelc VEYRA_CPUS=4 python3 tests/records.py && VIRELC=compiler/virelc VEYRA_CPUS=4 python3 tests/threads.py
-      - if: matrix.opt == 2
+      - if: matrix.opt == 2 && matrix.heap == 0
+        run: VIRELC=compiler/virelc VEYRA_EL1_HEAP=0 python3 tests/pressure.py
+      - if: matrix.heap == 1
+        run: VIRELC=compiler/virelc OPT=${{ matrix.opt }} python3 tests/kernelheap.py
+      - if: matrix.opt == 2 && matrix.heap == 1
         run: VIRELC=compiler/virelc VEYRA_EL1_HEAP=1 VEYRA_RAM_MIB=320 VEYRA_CPUS=4 python3 tests/capacity.py
-      - if: matrix.opt == 2
+      - if: matrix.opt == 2 && matrix.heap == 1
         run: VIRELC=compiler/virelc VEYRA_CPUS=4 python3 tests/launch_oom.py
-      - if: matrix.opt == 2
+      - if: matrix.opt == 2 && matrix.heap == 1
         run: VIRELC=compiler/virelc VEYRA_CPUS=4 python3 tests/retire_oom.py
-      - if: matrix.opt == 2
+      - if: matrix.opt == 2 && matrix.heap == 1
         run: VIRELC=compiler/virelc VEYRA_CPUS=4 python3 tests/exit_oom.py
-      - if: matrix.opt == 2
+      - if: matrix.opt == 2 && matrix.heap == 1
         run: VIRELC=compiler/virelc VEYRA_CPUS=4 python3 tests/async_dispatch.py
