@@ -181,7 +181,7 @@ U virel_u64_1_pageFault(U task) {
     U ctx=CONTEXT(s),esr=WORD(ctx+880),addr=WORD(ctx+888);
     // Accept only lower-EL translation faults with valid addresses.
     if(WORD(ctx+288) && (esr>>26)==0x24 && (esr&0x4bc)==4 && (esr&3)!=0 &&
-       addr>=0x80400000UL && addr<(1UL<<39)) {
+       addr>=0x80400000UL && addr<KERNEL_META_BASE) {
         U owner=WORD(ctx+856)==SLOT(s)?s:WORD(ctx+872);
         if(!owner || WORD(ctx+856)!=SLOT(owner)) return 0;
         U l2=(addr-0x80000000UL)/BLOCK,n=(addr>>12)&511;

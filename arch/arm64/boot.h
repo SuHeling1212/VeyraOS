@@ -7,7 +7,10 @@
 #define NX (3UL<<53)
 static void kernelTables(void) {
     U low=TABLES+4096,ram=low+4096,uart=ram+4096,stack=uart+4096,gic=stack+4096;
-    for(U p=TABLES;p<gic+4096;p+=8) WORD(p)=0;
+    for(U p=TABLES;p<gic+3*4096;p+=8) WORD(p)=0;
+    // Stable shared directory pages, inside the existing reserved table area.
+    WORD(TABLES+510*8)=(TABLES+6*4096)|3;
+    WORD(TABLES+511*8)=(TABLES+7*4096)|3;
     WORD(TABLES)=low|3;
     WORD(TABLES+8)=ram|3;
     WORD(low+8*(UART>>21))=uart|3;

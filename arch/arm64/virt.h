@@ -35,6 +35,8 @@ U virel_u64_0_boardInit(void) {
         U root=0x45470000UL+i*4096;
         WORD(root)=WORD(TABLES);
         WORD(root+8)=WORD(TABLES+8);
+        WORD(root+510*8)=WORD(TABLES+510*8);
+        WORD(root+511*8)=WORD(TABLES+511*8);
     }
     return 1;
 }
@@ -84,6 +86,7 @@ static void joinCores(void) {
         while(coreState(i)==2) __asm__ volatile("wfe":::"memory");
 }
 #include "pages.h"
+#include "kernel_heap.h"
 static void advanceSerial(void) {
     SERIAL+=2;
     // Skip handles whose join opcode would alias the heap discard range.
@@ -98,6 +101,8 @@ static U createTask(U leader) {
         ROOT(s)=root;
         WORD(root)=WORD(TABLES);
         WORD(root+8)=WORD(TABLES+8);
+        WORD(root+510*8)=WORD(TABLES+510*8);
+        WORD(root+511*8)=WORD(TABLES+511*8);
         WORD(root+16)=s|3;
         RESERVED(s)=1;
         NEXT(s)=WORD(ACTIVE_HEAD);
@@ -149,7 +154,7 @@ U virel_u64_2_threadCreate(U leader,U caller) {
     U stack=s+12288,ctx=CONTEXT(s),index=0;
     ROOT(s)=ROOT(root);
     U hint=WORD(CONTEXT(root)+1024);
-    for(index=hint?hint:5*512;index<512*512;index++) {
+    for(index=hint?hint:5*512;index<KERNEL_META_BASE/BLOCK;index++) {
         U at=ROOT(s)+8*(index/512);
         if(!WORD(at)) {
             U table=takePage();

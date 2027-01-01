@@ -1,4 +1,5 @@
 assert(native.crossWordRun()==1)
+assert(native.kernelArenaSelfTest()==1)
 io.println(native.usedPages())
 for (kind=0;kind<2;kind++) {
     result=native.pressure(kind)

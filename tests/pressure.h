@@ -19,6 +19,52 @@ U virel_u64_0_crossWordRun(void) {
     while(count) dropPage(pages[--count]);
     return ok && virel_u64_0_usedPages()==base;
 }
+// Exercise real kernel-only mappings, not an emulated counter or an increased
+// fixed heap. The production runtime can later use this explicit commit ABI.
+U virel_u64_0_kernelArenaSelfTest(void) {
+    U baseline=virel_u64_0_poolUsed(),begin=KERNEL_HEAP_BASE,end=begin+20*1024*1024UL;
+    if(virel_u64_2_kernelHeapCommit(begin-4096,begin+4096)) return 0;
+    if(virel_u64_2_kernelHeapCommit(begin+1,begin+4096)) return 0;
+    if(!virel_u64_2_kernelHeapCommit(begin,end)) return 0;
+    if(virel_u64_0_poolUsed()<baseline+20*256) return 0;
+    for(U a=begin;a<end;a+=4096) {
+        if(WORD(a)||WORD(a+4088)) return 0;
+        WORD(a)=a; WORD(a+4088)=~a;
+    }
+    if(virel_u64_2_kernelHeapCommit(begin,begin+4096)) return 0;
+    for(U a=begin;a<end;a+=4096) if(WORD(a)!=a||WORD(a+4088)!=~a) return 0;
+    if(!virel_u64_2_kernelHeapDiscard(begin+4096,begin+8192)) return 0;
+    if(!virel_u64_2_kernelHeapCommit(begin+4096,begin+8192)) return 0;
+    if(WORD(begin+4096)||WORD(begin+8184)) return 0;
+    if(!virel_u64_2_kernelHeapCommit(KERNEL_META_BASE,KERNEL_META_BASE+4096)) return 0;
+    WORD(KERNEL_META_BASE)=123;
+    // An actual EL0 load from the mapped, EL1-only heap must fault. It may
+    // not be mistaken for a user stack fault and must never gain a mapping.
+    U task=createTask(0),slot=taskSlot(task),table=takePage(),code=takePage();
+    if(!slot||!table||!code) return 0;
+    ((volatile W*)code)[0]=0xd2c00fe0; // movz x0,#0x7f,lsl#32
+    ((volatile W*)code)[1]=0xf2b80000; // movk x0,#0xc000,lsl#16
+    ((volatile W*)code)[2]=0xf9400001; // ldr x1,[x0]
+    ((volatile W*)code)[3]=0xd4000041; // svc #2 (must not be reached)
+    LEAF(table,0)=code|CODE_PTE;
+    WORD(slot)=table|3;
+    WORD(CONTEXT(slot)+864)=16;
+    __asm__ volatile("dc cvau,%0; dsb ish; ic iallu; dsb ish; isb"::"r"(code):"memory");
+    U event;
+    do { event=virel_i64_2_resume(task,10000000); } while(event==1);
+    if(event!=3||virel_u64_1_pageFault(task)||!virel_u64_1_taskRelease(task)) return 0;
+    if(WORD(begin)!=begin||WORD(KERNEL_META_BASE)!=123) return 0;
+    if(!virel_u64_2_kernelHeapDiscard(begin,end)) return 0;
+    if(!virel_u64_2_kernelHeapDiscard(KERNEL_META_BASE,KERNEL_META_BASE+4096)) return 0;
+    if(virel_u64_0_poolUsed()!=baseline) return 0;
+#if VEYRA_RAM_MIB == 320
+    // A 1 GiB request cannot fit in this 320 MiB machine; partial mappings
+    // and their table pages must be entirely rolled back on actual OOM.
+    if(virel_u64_2_kernelHeapCommit(begin,KERNEL_VA_END)) return 0;
+    if(virel_u64_0_poolUsed()!=baseline) return 0;
+#endif
+    return 1;
+}
 U virel_u64_1_pressure(U threads) {
     U base=virel_u64_0_usedPages(),parent=createTask(0),root=taskSlot(parent);
     U table=takePage(),code=takePage(),count=0;
