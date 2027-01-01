@@ -9,6 +9,20 @@ class Arithmetic {
     private tokens=[]
     private pos=0
     private depth=0
+    private names={}
+    private count=0
+    private func letter(b) {
+        return (b>=65 and b<=90) or (b>=97 and b<=122) or b==95
+    }
+    private func identifier() {
+        start=this.pos
+        while this.pos<#this.tokens {
+            ch=this.tokens[this.pos]
+            if not this.letter(ch) and (ch<48 or ch>57) { break }
+            this.pos++
+        }
+        return string.slice(string.decode(this.tokens),start,this.pos)
+    }
     private func peek() {
         while this.pos<#this.tokens and this.tokens[this.pos]==32 { this.pos++ }
         if this.pos==#this.tokens { return -1 }
@@ -16,6 +30,11 @@ class Arithmetic {
     }
     private func primary() {
         first=this.peek()
+        if this.letter(first) {
+            key=this.identifier()
+            if not map.contains(this.names,key) { throw "unbound variable" }
+            return this.names[key]
+        }
         if first==40 {
             this.pos++
             this.depth++
@@ -78,8 +97,42 @@ class Arithmetic {
         if #this.tokens>128 { throw "expression too long" }
         this.pos=0
         this.depth=0
-        answer=this.sum()
-        if this.peek()!= -1 { throw "unexpected token" }
+        answer=0
+        while true {
+            key=""
+            show=false
+            if this.letter(this.peek()) {
+                start=this.pos
+                key=this.identifier()
+                if key=="io" and this.peek()==46 {
+                    this.pos++
+                    if this.identifier()!="println" or this.peek()!=40 { throw "unsupported method" }
+                    this.pos++
+                    show=true
+                    key=""
+                } else if this.peek()==61 { this.pos++ }
+                else { this.pos=start; key="" }
+            }
+            answer=this.sum()
+            if show {
+                if this.peek()!=41 { throw "missing )" }
+                this.pos++
+            }
+            end=this.peek()
+            if end!= -1 and end!=59 { throw "unexpected token" }
+            if #string(answer)>4096 { throw "result limit" }
+            if key!="" {
+                if not map.contains(this.names,key) {
+                    if this.count>=64 { throw "variable limit" }
+                    this.count++
+                }
+                this.names[key]=answer
+            }
+            if show { io.println(answer) }
+            if end== -1 { break }
+            this.pos++
+            if this.peek()== -1 { break }
+        }
         return answer
     }
 }
@@ -145,6 +198,16 @@ class Terminal extends Resource {
             return
         }
         start=reg.resolve(actor,this.selected,1)
+        if string.indexOf(request,"field ")==0 or string.indexOf(request,"call ")==0 {
+            if not start.exists() { throw "selection denied" }
+            if string.indexOf(request,"field ")==0 {
+                io.println(readField(start,string.slice(request,6,#request)))
+            } else {
+                writable=reg.resolve(actor,this.selected,2).exists()
+                io.println(callMethod(start,string.slice(request,5,#request),writable))
+            }
+            return
+        }
         if string.indexOf(request,"run ")==0 {
             if not online or this.active.exists() { throw "launch unavailable" }
             app=tree.lookup(actor,".applications."+string.slice(request,4,#request))

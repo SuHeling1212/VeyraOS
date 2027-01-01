@@ -47,7 +47,11 @@ with tempfile.TemporaryDirectory() as tmp:
             assert query('=2 ** 100')==str(2**100).encode()
             assert query('=(7+5)*2',b';')==b'24'
             assert query('ans')==str(2**100).encode()
+            assert query('=x=12; y=x**2; y-1')==b'143'
+            assert query('=x',b';')==b'unbound variable'
+            assert query('=x/3')==b'4'
             assert query('.devices').startswith(b'Resource devices #')
+            assert query('call name')==b'devices'
             assert query('serial').startswith(b'Serial output #')
             assert query('.terminals.secondary',b';').startswith(b'Terminal secondary #')
             keyboard=query('.devices.keyboard')
