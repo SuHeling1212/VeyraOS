@@ -1,0 +1,21 @@
+// Runs before any application is scheduled, when the pool has no EL0 tasks.
+assert(storageReady)
+launchBaseline=registry.size()
+launchPages=native.poolUsed()-native.kernelHeapPages()
+launchProcessRevision=processes.revision()
+launchScreenRevision=screen.revision()
+launchReserve=native.kernelReserveFree()
+for phase in [1,2,3,4] {
+    jobs.failLaunchAt(phase)
+    assert(not jobs.start(0,registry,screen))
+    assert(not jobs.find(0).exists())
+    assert(registry.size()==launchBaseline)
+    assert(processes.revision()==launchProcessRevision)
+    assert(screen.revision()==launchScreenRevision)
+    assert(native.poolUsed()-native.kernelHeapPages()==launchPages)
+    assert(native.kernelReserveFree()==launchReserve)
+    io.println(phase)
+}
+jobs.failLaunchAt(5)
+assert(jobs.start(0,registry,screen))
+io.println("launch rollback verified")

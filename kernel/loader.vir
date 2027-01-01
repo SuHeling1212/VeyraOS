@@ -356,13 +356,29 @@ class Jobs {
     private func application(i) {
         key=string(i)
         if not map.contains(this.appIndex,key) {
-            image=new ImageRef(i,0)
-            this.registry.adopt(image)
-            app=new Application("launch"+string(i),image)
-            this.registry.adopt(app)
-            assert(this.tree.bind(this.registry.root(),this.apps,app.name(),app))
-            this.appIndex[key]=#this.executables
-            this.executables=array.append(this.executables,app)
+            entries=this.registry.launchEntries()
+            positions=this.registry.launchPositions()
+            names=this.tree.launchNames()
+            targets=this.apps.related()
+            date=this.apps.modified()
+            revision=this.apps.revision()
+            try {
+                image=new ImageRef(i,0)
+                this.registry.adopt(image)
+                app=new Application("launch"+string(i),image)
+                this.registry.adopt(app)
+                assert(this.tree.bind(this.registry.root(),this.apps,app.name(),app))
+                nextIndex=this.appIndex
+                nextIndex[key]=#this.executables
+                nextExecutables=array.append(this.executables,app)
+                this.appIndex=nextIndex
+                this.executables=nextExecutables
+            } catch failure {
+                this.registry.restoreLaunch(entries,positions)
+                this.tree.restoreLaunch(names)
+                this.apps.restoreLaunchState(targets,date,revision)
+                throw failure
+            }
         }
         return this.executables[this.appIndex[key]]
     }
@@ -371,13 +387,28 @@ class Jobs {
         if index<0 or index>65535 or math.floor(index)!=index or installation<=0 { return 0 }
         if string.indexOf(label,"launch")==0 { return 0 }
         if this.tree.relative(admin,this.apps,label).exists() { return 0 }
-        image=new ImageRef(index,installation)
-        this.registry.adopt(image)
-        app=new Application(label,image)
-        this.registry.adopt(app)
-        assert(this.tree.bind(admin,this.apps,label,app))
-        this.namedApps=array.append(this.namedApps,app)
-        return this.registry.id(app)
+        entries=this.registry.launchEntries()
+        positions=this.registry.launchPositions()
+        names=this.tree.launchNames()
+        targets=this.apps.related()
+        date=this.apps.modified()
+        revision=this.apps.revision()
+        try {
+            image=new ImageRef(index,installation)
+            this.registry.adopt(image)
+            app=new Application(label,image)
+            this.registry.adopt(app)
+            assert(this.tree.bind(admin,this.apps,label,app))
+            oid=this.registry.id(app)
+            nextNamedApps=array.append(this.namedApps,app)
+            this.namedApps=nextNamedApps
+            return oid
+        } catch failure {
+            this.registry.restoreLaunch(entries,positions)
+            this.tree.restoreLaunch(names)
+            this.apps.restoreLaunchState(targets,date,revision)
+            return 0
+        }
     }
     func execute(actor,oid,screen,sessionId) {
         target=this.registry.resolve(actor,oid,2)
@@ -386,7 +417,7 @@ class Jobs {
             if this.registry.id(app)!=oid { continue }
             image=app.code()
             if not this.registry.contains(image) { return null(Process) }
-            j=this.load(image.slot,this.registry,screen,image.expected)
+            j=this.load(image.slot,this.registry,screen,image.expected,oid)
             if j.exists() {
                 j.nested=true
                 j.nameInstance(app.name())
@@ -403,21 +434,26 @@ class Jobs {
     }
     private func launchChild(t,slot,registry,screen,capture) {
         j=t.job
-        if j.childResult[slot]!=0 or not registry.policy(this.application(slot)).allows(j,2) {
-            t.answer(0)
-            return
-        }
-        if j.streams[slot].exists() and j.streams[slot].ready() { t.answer(0); return }
-        if not this.start(slot,registry,screen) { t.answer(0); return }
-        child=this.find(slot)
-        child.parentJob=j
-        j.streams[slot]=null(TerminalChannel)
-        if capture {
-            child.output=new TerminalChannel()
-            j.streams[slot]=child.output
-        }
-        j.childResult[slot]=-1
-        t.answer(registry.id(child))
+        try {
+            if j.childResult[slot]!=0 or not registry.policy(this.application(slot)).allows(j,2) {
+                t.answer(0)
+                return
+            }
+            if j.streams[slot].exists() and j.streams[slot].ready() { t.answer(0); return }
+            channel=null(TerminalChannel)
+            if capture { channel=new TerminalChannel() }
+            streams=j.streams
+            results=j.childResult
+            streams[slot]=channel
+            results[slot]=-1
+            if not this.start(slot,registry,screen) { t.answer(0); return }
+            child=this.find(slot)
+            child.parentJob=j
+            child.output=channel
+            j.streams=streams
+            j.childResult=results
+            t.answer(registry.launchId(child))
+        } catch failure { t.answer(0) }
     }
     private func waitChild(t,slot) {
         result=t.job.childResult[slot]
@@ -457,53 +493,91 @@ class Jobs {
         return null(Process)
     }
     private func openTerminal(parent,image,registry,screen,limit) {
-        if not map.contains(this.appIndex,string(image)) { return 0 }
-        if not registry.policy(this.application(image)).allows(parent,2) { return 0 }
-        for (port=0;port<limit;port++) {
-            if port==#parent.streams {
-                parent.streams=array.append(parent.streams,null(TerminalChannel))
-                parent.childResult=array.append(parent.childResult,0)
+        try {
+            if not map.contains(this.appIndex,string(image)) { return 0 }
+            app=this.application(image)
+            if not registry.policy(app).allows(parent,2) { return 0 }
+            for (port=0;port<limit;port++) {
+                streams=parent.streams
+                results=parent.childResult
+                if port==#streams {
+                    streams=array.append(streams,null(TerminalChannel))
+                    results=array.append(results,0)
+                }
+                if results[port]!=0 { continue }
+                if streams[port].exists() and streams[port].ready() { continue }
+                channel=new TerminalChannel()
+                streams[port]=channel
+                results[port]=-1
+                child=this.load(image,registry,screen,0,registry.id(app))
+                if not child.exists() { return 0 }
+                child.parentJob=parent
+                child.port=port
+                child.nested=true
+                child.output=channel
+                parent.streams=streams
+                parent.childResult=results
+                return port+1
             }
-            if parent.childResult[port]!=0 { continue }
-            if parent.streams[port].exists() and parent.streams[port].ready() { continue }
-            child=this.load(image,registry,screen,0)
-            if not child.exists() { return 0 }
-            child.parentJob=parent
-            child.port=port
-            child.nested=true
-            child.output=new TerminalChannel()
-            parent.streams[port]=child.output
-            parent.childResult[port]=-1
-            return port+1
-        }
-        return 0
+            return 0
+        } catch failure { return 0 }
     }
     func start(slot,registry,screen) {
         return this.startBound(slot,registry,screen,0)
     }
     func startBound(slot,registry,screen,expected) {
         if slot<0 or slot>65535 or this.find(slot).exists() { return false }
-        this.application(slot)
-        return this.load(slot,registry,screen,expected).exists()
+        try {
+            app=this.application(slot)
+            return this.load(slot,registry,screen,expected,registry.id(app)).exists()
+        } catch failure { return false }
     }
-    private func load(slot,registry,screen,expected) {
+    private func load(slot,registry,screen,expected,applicationId) {
+        // Snapshot retrieval (notably policy lookup) can itself allocate.
+        // No native resource is acquired until all snapshots exist.
+        try { return this.loadPrepared(slot,registry,screen,expected,applicationId) }
+        catch failure { return null(Process) }
+    }
+    private func loadPrepared(slot,registry,screen,expected,applicationId) {
+        entries=registry.launchEntries()
+        positions=registry.launchPositions()
+        names=this.tree.launchNames()
+        processTargets=this.processes.related()
+        processDate=this.processes.modified()
+        processRevision=this.processes.revision()
+        screenPolicy=registry.policy(screen)
+        screenGrants=screenPolicy.launchGrants()
+        screenTargets=screen.related()
+        screenDate=screen.modified()
+        screenRevision=screen.revision()
         ctx=native.taskCreate()
         if ctx==0 { return null(Process) }
         if native.loadApp(ctx,slot)!=1 or (expected!=0 and native.installation()!=expected) {
             assert(native.taskRelease(ctx)==1)
             return null(Process)
         }
-        j=new Process(slot,ctx)
-        registry.adopt(j)
-        // A process can inspect its own detached metadata but cannot manage
-        // its lifecycle or grant itself additional rights.
-        assert(registry.policy(j).set(registry.root(),j,1))
-        j.applicationId=registry.id(this.application(slot))
-        assert(this.tree.bind(registry.root(),this.processes,"p"+string(registry.id(j)),j))
-        assert(registry.policy(screen).set(registry.root(),j,2))
-        this.active=array.append(this.active,j)
-        this.attachThread(new Thread(j,ctx,0))
-        return j
+        try {
+            j=new Process(slot,ctx)
+            registry.adopt(j)
+            assert(registry.policy(j).set(registry.root(),j,1))
+            j.applicationId=applicationId
+            assert(this.tree.bind(registry.root(),this.processes,"p"+string(registry.id(j)),j))
+            assert(screenPolicy.set(registry.root(),j,2))
+            nextActive=array.append(this.active,j)
+            // attachThread publishes to the runnable queue only after every
+            // allocating operation succeeds. No allocation follows publication.
+            this.attachThread(new Thread(j,ctx,0))
+            this.active=nextActive
+            return j
+        } catch failure {
+            registry.restoreLaunch(entries,positions)
+            this.tree.restoreLaunch(names)
+            this.processes.restoreLaunchState(processTargets,processDate,processRevision)
+            screenPolicy.restoreLaunchGrants(screenGrants)
+            screen.restoreLaunchState(screenTargets,screenDate,screenRevision)
+            assert(native.taskRelease(ctx)==1)
+            return null(Process)
+        }
     }
     func status(j) {
         if j.paused { return "paused" }
@@ -524,8 +598,9 @@ class Jobs {
         for (core=1;core<#this.lanes;core++) {
             if this.lanes[core].size()<this.lanes[t.lane].size() { t.lane=core }
         }
+        nextThreads=array.append(this.threads,t)
         this.lanes[t.lane].add(t)
-        this.threads=array.append(this.threads,t)
+        this.threads=nextThreads
     }
     private func forget(t) {
         pos=array.indexOf(this.threads,t)
@@ -535,11 +610,24 @@ class Jobs {
         assert(this.registry.retire(this.registry.root(),t))
     }
     private func spawn(t,raw) {
+        entries=this.registry.launchEntries()
+        positions=this.registry.launchPositions()
+        names=this.tree.launchNames()
+        jobTargets=t.job.related()
+        jobDate=t.job.modified()
+        jobRevision=t.job.revision()
         handle=0
         if raw { handle=native.threadCreate(t.job.context,t.context) }
         else { handle=native.workerCreate(t.job.context) }
         if handle!=0 {
-            this.attachThread(new Thread(t.job,handle,t.context))
+            try { this.attachThread(new Thread(t.job,handle,t.context)) }
+            catch failure {
+                this.registry.restoreLaunch(entries,positions)
+                this.tree.restoreLaunch(names)
+                t.job.restoreLaunchState(jobTargets,jobDate,jobRevision)
+                assert(native.taskRelease(handle)==1)
+                handle=0
+            }
         }
         t.answer(handle)
     }

@@ -40,6 +40,13 @@ class Resource {
         this.targets=array.remove(this.targets,i)
     }
     func related() { return this.targets }
+    // Only trusted EL1 launch rollback uses this. No allocation: restore the
+    // original immutable reverse-edge array and metadata, not inverse edits.
+    func restoreLaunchState(targets,date,revision) {
+        this.targets=targets
+        this.lastEdit=date
+        this.sequence=revision
+    }
 
     // Only live EL0 selections retain a value. Paths and ACL edges do not.
     private readers=0
@@ -177,8 +184,9 @@ class Policy {
     private func removeGrant(actor,retiring) {
         for (i=0;i<#this.grants;i++) {
             if this.grants[i].actor==actor {
-                this.grants=array.remove(this.grants,i)
+                nextGrants=array.remove(this.grants,i)
                 if not retiring { actor.forgetTarget(this.target) }
+                this.grants=nextGrants
                 if actor.persistentActor() { this.target.changed() } else { this.target.revised() }
                 return
             }
@@ -198,8 +206,9 @@ class Policy {
                 return true
             }
         }
-        this.grants=array.append(this.grants,new Grant(actor,level))
+        nextGrants=array.append(this.grants,new Grant(actor,level))
         actor.rememberTarget(this.target)
+        this.grants=nextGrants
         if actor.persistentActor() { this.target.changed() } else { this.target.revised() }
         return true
     }
@@ -215,6 +224,8 @@ class Policy {
         this.owner.forgetTarget(this.target)
         for grant in this.grants { grant.actor.forgetTarget(this.target) }
     }
+    func launchGrants() { return this.grants }
+    func restoreLaunchGrants(grants) { this.grants=grants }
     func holder() { return this.owner }
     func accessList() {
         durable=array.empty(Grant)
@@ -281,9 +292,14 @@ class Registry {
     func adopt(obj) {
         if this.contains(obj) { return obj }
         this.last++
+        nextEntries=array.append(this.entries,new Entry(obj,this.system,this.last))
+        nextPositions=this.positions
+        nextPositions[string(this.last)]=#this.entries
+        // The original registry and object remain untouched until preparation
+        // succeeds. A skipped monotonic ID is fine; a dangling index is not.
         obj.registerAt(this.key,this.last)
-        this.positions[string(this.last)]=#this.entries
-        this.entries=array.append(this.entries,new Entry(obj,this.system,this.last))
+        this.entries=nextEntries
+        this.positions=nextPositions
         return obj
     }
     func id(obj) {
@@ -298,6 +314,16 @@ class Registry {
         oid=this.id(obj)
         assert(oid>0)
         return this.entries[this.positions[string(oid)]].policy
+    }
+    // During CPU0 launch preparation no other observer can run. Arrays/maps
+    // are immutable values. Restoring these references does not allocate.
+    // Never rewind last: even a provisional identity must never be reused.
+    func launchId(obj) { return obj.oidIn(this.key) }
+    func launchEntries() { return this.entries }
+    func launchPositions() { return this.positions }
+    func restoreLaunch(entries,positions) {
+        this.entries=entries
+        this.positions=positions
     }
     func size() { return #this.entries }
     func live(oid) {
@@ -382,6 +408,8 @@ class ObjectTree {
     private func valid(name) {
         return #name>0 and not string.contains(name,".")
     }
+    func launchNames() { return this.names }
+    func restoreLaunch(names) { this.names=names }
     func mountEntry(parent,name,child) {
         assert(this.valid(name) and this.registry.contains(child))
         this.names[string(this.registry.id(parent))+"."+name]=this.registry.id(child)
