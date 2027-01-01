@@ -98,7 +98,6 @@ func checkResourceInfo(reg,admin,first,second) {
     assert(not reg.metadata(second,oid).exists())
 }
 checkResourceInfo(registry,root,alice,bob)
-io.println("N1 runtime metadata")
 io.println("K4 object grants")
 assert(native.waitIRQ(62500,0)==27)
 io.println("K5 timer IRQ")
