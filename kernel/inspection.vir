@@ -1,3 +1,4 @@
+import "store.vir"
 import "objects.vir"
 import "schema.vir"
 
@@ -105,11 +106,7 @@ func convertData(reg,actor,oid,mode) {
             }
             value=new String(string.decode(output))
         } else if mode=="utf8" {
-            decoded=string.decode(raw)
-            verify=string.encode(decoded)
-            if #verify!=#raw { throw "invalid UTF-8" }
-            for (i=0;i<#raw;i++) { if raw[i]!=verify[i] { throw "invalid UTF-8" } }
-            value=new String(decoded)
+            value=new String(strictText(raw))
         }
     } else if source.type()=="String" {
         encoded=string.encode(source.text())

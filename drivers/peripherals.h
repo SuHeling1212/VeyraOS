@@ -86,10 +86,10 @@ U virel_u64_1_peripheralInit(U dev) {
     }
     if(REG(8)!=18) return 0;
     // VIRTIO_INPUT_CFG_EV_BITS for EV_REL or EV_KEY.
-    AT(B,dev+256)=0x11; AT(B,dev+257)=2; fence();
+    AT(H,dev+256)=0x0211; fence();
     int pointer=AT(B,dev+258)>0 && (AT(B,dev+264)&3)==3;
     if(!pointer) {
-        AT(B,dev+257)=1; fence();
+        AT(H,dev+256)=0x0111; fence();
         if(AT(B,dev+258)<4 || !(AT(B,dev+267)&64)) return 0;
     }
     U q=pointer?INPUT_PTR:INPUT_KEY;

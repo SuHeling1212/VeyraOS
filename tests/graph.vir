@@ -2,6 +2,8 @@ if not Persistent.has("Home") {
     home=new Value("home","Object") at Persistent.Home
     archived=new ArchivedRecord("old","User",["startupSlot","number","9","accent","number","5"])
     Persistent.publish("Users.old",archived)
+    blob=new Binary("blob",[0,255,128,0,81])
+    Persistent.publish("Blob",blob)
     home.edit("维瑞尔")
     greeting=new String("你好𝄞") at Persistent.Welcome
     assert(greeting.text()=="你好𝄞")
@@ -70,3 +72,7 @@ assert(savedProfile.archivedFields()[5]=="5")
 assert(Persistent.entry("Welcome").text()=="你好𝄞")
 assert(Persistent.entry("Welcome").type()=="String")
 assert(Persistent.entry("Welcome").name()=="Welcome")
+
+rawBlob=Persistent.entry("Blob").octets()
+assert(#rawBlob==5 and rawBlob[0]==0 and rawBlob[1]==255 and rawBlob[2]==128 and rawBlob[3]==0 and rawBlob[4]==81)
+assert(current.revision()>0)

@@ -50,9 +50,12 @@ with tempfile.TemporaryDirectory() as tmp:
             assert query('.devices').startswith(b'Resource devices #')
             assert query('serial').startswith(b'Serial output #')
             assert query('.terminals.secondary',b';').startswith(b'Terminal secondary #')
-            assert query('.devices.keyboard').startswith(b'Keyboard keyboard #')
-            assert query('.devices.mouse').startswith(b'Mouse mouse #')
-            assert query('.devices.display').startswith(b'Display display #')
+            keyboard=query('.devices.keyboard')
+            mouse=query('.devices.mouse')
+            display=query('.devices.display')
+            assert keyboard.startswith(b'Keyboard keyboard #')
+            assert mouse.startswith(b'Mouse mouse #')
+            assert display.startswith(b'Display display #')
             assert query('draw')==b'presented'
             with socket.socket(socket.AF_UNIX) as connection:
                 connection.connect(sock)
