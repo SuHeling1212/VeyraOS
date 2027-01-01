@@ -4,144 +4,16 @@ import "inspection.vir"
 import "loader.vir"
 import "drivers.vir"
 
-// Evaluate bounded integer literals and exact arithmetic. No native code or IO.
-class Arithmetic {
-    private tokens=[]
-    private pos=0
-    private depth=0
-    private names={}
-    private count=0
-    private func letter(b) {
-        return (b>=65 and b<=90) or (b>=97 and b<=122) or b==95
-    }
-    private func identifier() {
-        start=this.pos
-        while this.pos<#this.tokens {
-            ch=this.tokens[this.pos]
-            if not this.letter(ch) and (ch<48 or ch>57) { break }
-            this.pos++
-        }
-        return string.slice(string.decode(this.tokens),start,this.pos)
-    }
-    private func peek() {
-        while this.pos<#this.tokens and this.tokens[this.pos]==32 { this.pos++ }
-        if this.pos==#this.tokens { return -1 }
-        return this.tokens[this.pos]
-    }
-    private func primary() {
-        first=this.peek()
-        if this.letter(first) {
-            key=this.identifier()
-            if not map.contains(this.names,key) { throw "unbound variable" }
-            return this.names[key]
-        }
-        if first==40 {
-            this.pos++
-            this.depth++
-            if this.depth>16 { throw "nesting limit" }
-            inner=this.sum()
-            if this.peek()!=41 { throw "missing )" }
-            this.pos++
-            this.depth--
-            return inner
-        }
-        if first<48 or first>57 { throw "expected integer" }
-        n=0
-        while this.pos<#this.tokens {
-            digit=this.tokens[this.pos]
-            if digit<48 or digit>57 { break }
-            n=n*10+(digit-48)
-            this.pos++
-        }
-        return n
-    }
-    private func power() {
-        sign=1
-        if this.peek()==45 { sign=-1; this.pos++ }
-        base=this.primary()
-        if this.peek()==42 and this.pos+1<#this.tokens and this.tokens[this.pos+1]==42 {
-            this.pos+=2
-            exponent=this.primary()
-            if exponent<0 or exponent>256 or math.floor(exponent)!=exponent or #string(base)>128 { throw "power limit" }
-            base=base ** exponent
-        }
-        return sign*base
-    }
-    private func product() {
-        result=this.power()
-        while this.peek()==42 or this.peek()==47 {
-            op=this.peek()
-            this.pos++
-            rhs=this.power()
-            if op==42 { result=result*rhs }
-            else {
-                if rhs==0 { throw "divide by zero" }
-                result=result/rhs
-            }
-        }
-        return result
-    }
-    private func sum() {
-        result=this.product()
-        while this.peek()==43 or this.peek()==45 {
-            op=this.peek()
-            this.pos++
-            rhs=this.product()
-            if op==43 { result=result+rhs }
-            else { result=result-rhs }
-        }
-        return result
-    }
-    func evaluate(text) {
-        this.tokens=string.encode(text)
-        if #this.tokens>128 { throw "expression too long" }
-        this.pos=0
-        this.depth=0
-        answer=0
-        while true {
-            key=""
-            show=false
-            if this.letter(this.peek()) {
-                start=this.pos
-                key=this.identifier()
-                if key=="io" and this.peek()==46 {
-                    this.pos++
-                    if this.identifier()!="println" or this.peek()!=40 { throw "unsupported method" }
-                    this.pos++
-                    show=true
-                    key=""
-                } else if this.peek()==61 { this.pos++ }
-                else { this.pos=start; key="" }
-            }
-            answer=this.sum()
-            if show {
-                if this.peek()!=41 { throw "missing )" }
-                this.pos++
-            }
-            end=this.peek()
-            if end!= -1 and end!=59 { throw "unexpected token" }
-            if #string(answer)>4096 { throw "result limit" }
-            if key!="" {
-                if not map.contains(this.names,key) {
-                    if this.count>=64 { throw "variable limit" }
-                    this.count++
-                }
-                this.names[key]=answer
-            }
-            if show { io.println(answer) }
-            if end== -1 { break }
-            this.pos++
-            if this.peek()== -1 { break }
-        }
-        return answer
-    }
-}
+import "eval.vir"
+import "store.vir"
+
 class Terminal extends . {
     private selected=1
     private line=[]
+    private overflow=false
     private history=[""]
-    private evaluator=new Arithmetic()
-    private result=0
+    private evaluator=new Evaluator()
+    private result="0"
     active=null(Process)
     private launched=false
     func pollExit() {
@@ -156,19 +28,27 @@ class Terminal extends . {
     public func persistentActor() { return false }
     func selection() { return this.selected }
     func input(byte) {
-        if byte==3 { this.line=array.fill(0,0); return false }
+        if byte==3 { this.line=array.fill(0,0); this.overflow=false; return false }
         if byte==8 or byte==127 {
+            while #this.line>0 and this.line[#this.line-1]>=128 and this.line[#this.line-1]<192 {
+                this.line=array.remove(this.line,#this.line-1)
+            }
             if #this.line>0 { this.line=array.remove(this.line,#this.line-1) }
             return false
         }
         if byte==13 or byte==10 { return true }
-        if byte>=32 and byte<=126 and #this.line<256 { this.line=array.append(this.line,byte) }
+        if byte>=32 and byte<=255 {
+            if #this.line<1024 and not this.overflow { this.line=array.append(this.line,byte) }
+            else { this.overflow=true }
+        }
         return false
     }
     func command(actor,reg,tree,jobs,screen,online,peripherals) {
         if not reg.resolve(actor,reg.id(this),2).exists() { throw "terminal denied" }
-        request=string.decode(this.line)
+        data=this.line
         this.line=array.fill(0,0)
+        if this.overflow { this.overflow=false;throw "terminal input too long" }
+        request=strictText(data)
         if request=="history" {
             for previous in this.history { io.println(previous) }
             return
@@ -193,8 +73,8 @@ class Terminal extends . {
         if request=="status" { io.println(this.exitStatus); return }
         if request=="ans" { io.println(this.result); return }
         if string.indexOf(request,"=")==0 {
-            this.result=this.evaluator.evaluate(string.slice(request,1,#request))
-            io.println(this.result)
+            this.result=this.evaluator.evaluate(string.slice(request,1,#request),reg,tree,actor)
+            if this.result!="" { io.println(this.result) }
             return
         }
         if string.indexOf(request,"install ")==0 {

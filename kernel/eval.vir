@@ -1,0 +1,775 @@
+import "objects.vir"
+import "schema.vir"
+import "inspection.vir"
+import "store.vir"
+
+// The terminal evaluates syntax in the running ARM64 guest. This is a bounded
+// interpreter of the supported Virel subset, not a host shell or a compiler.
+class EvalToken {
+    kind=""
+    word=""
+    init(kind,word) { this.kind=kind; this.word=word }
+}
+class EvalNode {
+    kind=""
+    word=""
+    kids=array.empty(EvalNode)
+    init(kind,word) { this.kind=kind; this.word=word }
+    func add(node) { this.kids=array.append(this.kids,node); return this }
+}
+class EvalValue {
+    kind=""
+    n=0
+    text=""
+    flag=false
+    oid=0
+    items=array.empty(EvalValue)
+    keys=[""]
+    init(kind) { this.kind=kind; this.keys=array.fill(0,"") }
+    func numeric() {
+        if this.kind!="number" { throw "number required" }
+        return this.n
+    }
+    func boolean() {
+        if this.kind!="boolean" { throw "boolean required" }
+        return this.flag
+    }
+    func textual() {
+        if this.kind!="string" { throw "string required" }
+        return this.text
+    }
+    func index(key) {
+        if this.kind=="array" {
+            i=key.numeric()
+            if i<0 or i>=#this.items or math.floor(i)!=i { throw "array bounds" }
+            return this.items[i]
+        }
+        if this.kind=="map" {
+            i=array.indexOf(this.keys,key.textual())
+            if i<0 { throw "missing map key" }
+            return this.items[i]
+        }
+        throw "index requires array or map"
+    }
+    func validate(depth) {
+        if depth>32 { throw "value nesting limit" }
+        if this.kind=="void" { throw "value required" }
+        total=1
+        for element in this.items {
+            total+=element.validate(depth+1)
+            if total>4096 { throw "value size limit" }
+        }
+        return total
+    }
+    func render() {
+        if this.kind=="number" { return string(this.n) }
+        if this.kind=="boolean" {
+            if this.flag { return "true" }
+            return "false"
+        }
+        if this.kind=="string" { return this.text }
+        if this.kind=="object" { return "object #"+string(this.oid) }
+        if this.kind=="void" { return "" }
+        result="["
+        if this.kind=="map" { result="{" }
+        for (i=0;i<#this.items;i++) {
+            if i>0 { result=result+", " }
+            if this.kind=="map" { result=result+"\""+this.keys[i]+"\": " }
+            value=this.items[i]
+            if value.kind=="string" { result=result+"\""+value.render()+"\"" }
+            else { result=result+value.render() }
+            if #result>4096 { throw "result limit" }
+        }
+        if this.kind=="map" { return result+"}" }
+        return result+"]"
+    }
+}
+func evalNumber(n) {
+    if #string(n)>4096 { throw "result limit" }
+    v=new EvalValue("number"); v.n=n; return v
+}
+func evalString(text) {
+    if #text>4096 { throw "result limit" }
+    v=new EvalValue("string"); v.text=text; return v
+}
+func evalBool(flag) { v=new EvalValue("boolean"); v.flag=flag; return v }
+func evalObject(id) { v=new EvalValue("object"); v.oid=id; return v }
+func evalDigit(b) { return b>=48 and b<=57 }
+func evalLetter(b) { return (b>=65 and b<=90) or (b>=97 and b<=122) or b==95 }
+func evalHex(b) {
+    if evalDigit(b) { return b-48 }
+    if b>=65 and b<=70 { return b-55 }
+    if b>=97 and b<=102 { return b-87 }
+    return -1
+}
+class EvalParser {
+    private bytes=[]
+    private pos=0
+    private cursor=0
+    private depth=0
+    private tokens=array.empty(EvalToken)
+    private func at(offset) {
+        if this.pos+offset>=#this.bytes { return -1 }
+        return this.bytes[this.pos+offset]
+    }
+    private func take() { b=this.at(0); this.pos++; return b }
+    private func piece(start,end) {
+        data=array.fill(end-start,0)
+        for (i=start;i<end;i++) { data[i-start]=this.bytes[i] }
+        return strictText(data)
+    }
+    private func emit(kind,word) {
+        this.tokens=array.append(this.tokens,new EvalToken(kind,word))
+        if #this.tokens>512 { throw "token limit" }
+    }
+    private func lex(text) {
+        this.bytes=string.encode(text)
+        if #this.bytes>1024 { throw "source limit" }
+        this.tokens=array.empty(EvalToken)
+        this.pos=0
+        while this.at(0)>=0 {
+            b=this.at(0); start=this.pos
+            if b==32 or b==9 or b==13 { this.pos++; continue }
+            if b==10 or b==59 { this.pos++; this.emit("symbol",";"); continue }
+            if b==47 and this.at(1)==47 {
+                while this.at(0)>=0 and this.at(0)!=10 { this.pos++ }
+                continue
+            }
+            if evalLetter(b) {
+                this.pos++
+                while evalLetter(this.at(0)) or evalDigit(this.at(0)) { this.pos++ }
+                this.emit("name",this.piece(start,this.pos)); continue
+            }
+            if evalDigit(b) {
+                this.pos++
+                if b==48 and (this.at(0)==120 or this.at(0)==88) {
+                    this.pos++
+                    begin=this.pos
+                    while evalHex(this.at(0))>=0 { this.pos++ }
+                    if begin==this.pos { throw "expected hex digits" }
+                } else {
+                    while evalDigit(this.at(0)) { this.pos++ }
+                    if this.at(0)==46 and evalDigit(this.at(1)) {
+                        this.pos++
+                        while evalDigit(this.at(0)) { this.pos++ }
+                    }
+                    if this.at(0)==101 or this.at(0)==69 {
+                        this.pos++
+                        if this.at(0)==43 or this.at(0)==45 { this.pos++ }
+                        begin=this.pos
+                        while evalDigit(this.at(0)) { this.pos++ }
+                        if begin==this.pos { throw "expected exponent digits" }
+                    }
+                }
+                this.emit("number",this.piece(start,this.pos)); continue
+            }
+            if b==34 {
+                this.pos++
+                data=[]
+                while this.at(0)!=34 {
+                    if this.at(0)<0 { throw "unterminated string" }
+                    ch=this.take()
+                    if ch==92 {
+                        ch=this.take()
+                        if ch==110 { ch=10 }
+                        else if ch==114 { ch=13 }
+                        else if ch==116 { ch=9 }
+                        else if ch==48 { ch=0 }
+                        else if ch!=34 and ch!=92 { throw "unknown escape" }
+                    }
+                    data=array.append(data,ch)
+                }
+                this.pos++; this.emit("string",strictText(data)); continue
+            }
+            if b>=128 { throw "unsupported identifier character" }
+            one=string.decode([b]); two=""
+            if this.at(1)>=0 and this.at(1)<128 { two=string.decode([b,this.at(1)]) }
+            if array.contains(["**","==","!=","<=",">=","+=","-=","*=","/=","%=","++","--"],two) {
+                this.pos+=2; this.emit("symbol",two); continue
+            }
+            if not string.contains("(){}[],:.+-*/%<>=!#",one) { throw "unexpected character" }
+            this.pos++; this.emit("symbol",one)
+        }
+        this.emit("eof","")
+    }
+    private func current() { return this.tokens[this.cursor] }
+    private func is(word) {
+        t=this.current()
+        return (t.kind=="name" or t.kind=="symbol") and t.word==word
+    }
+    private func pop() {
+        t=this.current()
+        if t.kind!="eof" { this.cursor++ }
+        return t
+    }
+    private func match(word) { if this.is(word) { this.pop();return true }; return false }
+    private func need(word) { if not this.match(word) { throw "expected "+word } }
+    private func name() {
+        tok=this.pop()
+        if tok.kind!="name" or array.contains(["true","false","and","or","not","if","else","while","func","return","for","in","break","continue","class","new","const"],tok.word) { throw "expected identifier" }
+        return tok.word
+    }
+    private func enter() { this.depth++; if this.depth>32 { throw "nesting limit" } }
+    private func leave() { this.depth-- }
+    private func precedence(word) {
+        if word=="or" { return 1 }
+        if word=="and" { return 2 }
+        if word=="==" or word=="!=" { return 6 }
+        if word=="<" or word=="<=" or word==">" or word==">=" { return 7 }
+        if word=="+" or word=="-" { return 9 }
+        if word=="*" or word=="/" or word=="%" { return 10 }
+        if word=="**" { return 12 }
+        return 0
+    }
+    private func expression(min) {
+        this.enter()
+        node=this.prefix()
+        while true {
+            tok=this.current()
+            if tok.kind=="string" or tok.kind=="number" { break }
+            p=this.precedence(tok.word)
+            if p<min or p==0 { break }
+            this.pop()
+            if tok.word=="**" { rhs=this.expression(p) }
+            else { rhs=this.expression(p+1) }
+            node=new EvalNode("binary",tok.word).add(node).add(rhs)
+        }
+        this.leave(); return node
+    }
+    private func prefix() {
+        tok=this.pop()
+        node=null(EvalNode)
+        if tok.kind=="number" or tok.kind=="string" { node=new EvalNode(tok.kind,tok.word) }
+        else if tok.word=="true" or tok.word=="false" { node=new EvalNode("boolean",tok.word) }
+        else if tok.word=="-" or tok.word=="+" or tok.word=="not" or tok.word=="!" or tok.word=="#" {
+            node=new EvalNode("unary",tok.word).add(this.expression(11))
+        } else if tok.word=="(" { node=this.expression(1); this.need(")") }
+        else if tok.word=="[" {
+            node=new EvalNode("array","")
+            if not this.is("]") {
+                node.add(this.expression(1))
+                while this.match(",") { if this.is("]") { break }; node.add(this.expression(1)) }
+            }
+            this.need("]")
+        } else if tok.word=="{" {
+            node=new EvalNode("map","")
+            if not this.is("}") {
+                while true {
+                    node.add(this.expression(1)); this.need(":"); node.add(this.expression(1))
+                    if not this.match(",") or this.is("}") { break }
+                }
+            }
+            this.need("}")
+        } else if tok.word=="." {
+            node=new EvalNode("root","")
+            if this.current().kind=="name" { node=new EvalNode("member",this.name()).add(node) }
+        } else if tok.kind=="name" {
+            if array.contains(["if","else","while","func","return","for","in","break","continue","class","new","const","and","or"],tok.word) { throw "unsupported expression" }
+            node=new EvalNode("name",tok.word)
+        } else { throw "expected expression" }
+        while true {
+            if this.match(".") { node=new EvalNode("member",this.name()).add(node) }
+            else if this.match("[") { node=new EvalNode("index","").add(node).add(this.expression(1)); this.need("]") }
+            else if this.match("(") {
+                call=new EvalNode("call","").add(node)
+                if not this.is(")") {
+                    call.add(this.expression(1))
+                    while this.match(",") { call.add(this.expression(1)) }
+                }
+                this.need(")"); node=call
+            } else { break }
+        }
+        return node
+    }
+    private func block() {
+        this.enter(); this.need("{")
+        result=this.statements(true)
+        this.need("}"); this.leave(); return result
+    }
+    private func statement() {
+        if this.match("if") {
+            node=new EvalNode("if","").add(this.expression(1)).add(this.block())
+            if this.match("else") { node.add(this.block()) }
+            return node
+        }
+        if this.match("while") { return new EvalNode("while","").add(this.expression(1)).add(this.block()) }
+        if this.match("for") {
+            if this.match("(") {
+                node=new EvalNode("for","")
+                if this.is(";") { node.add(new EvalNode("void","")) }
+                else { node.add(this.statement()) }
+                this.need(";")
+                if this.is(";") { node.add(new EvalNode("boolean","true")) }
+                else { node.add(this.expression(1)) }
+                this.need(";")
+                if this.is(")") { node.add(new EvalNode("void","")) }
+                else { node.add(this.statement()) }
+                this.need(")"); return node.add(this.block())
+            }
+            name=this.name(); this.need("in")
+            return new EvalNode("foreach",name).add(this.expression(1)).add(this.block())
+        }
+        if this.match("func") {
+            name=this.name(); this.need("(")
+            node=new EvalNode("func",name)
+            if not this.is(")") {
+                node.add(new EvalNode("name",this.name()))
+                while this.match(",") { node.add(new EvalNode("name",this.name())) }
+            }
+            this.need(")"); return node.add(this.block())
+        }
+        if this.match("return") {
+            node=new EvalNode("return","")
+            if not this.is(";") and not this.is("}") and this.current().kind!="eof" { node.add(this.expression(1)) }
+            return node
+        }
+        if this.match("break") { return new EvalNode("break","") }
+        if this.match("continue") { return new EvalNode("continue","") }
+        node=this.expression(1)
+        op=this.current().word
+        if array.contains(["=","+=","-=","*=","/=","%=","++","--"],op) {
+            if node.kind!="name" and not (node.kind=="index" and node.kids[0].kind=="name") { throw "assignment requires variable or index" }
+            this.pop()
+            assign=new EvalNode("assign",op).add(node)
+            if op=="++" or op=="--" { assign.add(new EvalNode("number","1")) }
+            else { assign.add(this.expression(1)) }
+            return assign
+        }
+        return node
+    }
+    private func statements(nested) {
+        out=new EvalNode("block","")
+        while this.match(";") {}
+        while this.current().kind!="eof" and not (nested and this.is("}")) {
+            out.add(this.statement())
+            if this.current().kind=="eof" or (nested and this.is("}")) { break }
+            this.need(";")
+            while this.match(";") {}
+        }
+        return out
+    }
+    func parse(text) {
+        this.lex(text); this.cursor=0; this.depth=0
+        out=this.statements(false)
+        if this.current().kind!="eof" { throw "unexpected token" }
+        return out
+    }
+}
+
+func evalLiteral(text) {
+    parts=string.split(text,"/")
+    if #parts==2 {
+        top=evalLiteral(parts[0]).numeric(); bottom=evalLiteral(parts[1]).numeric()
+        if bottom==0 { throw "divide by zero" }
+        return evalNumber(top/bottom)
+    }
+    if #parts!=1 { throw "invalid number" }
+    raw=string.encode(text); end=#raw; at=0; signValue=1
+    if end>0 and (raw[0]==43 or raw[0]==45) {
+        if raw[0]==45 { signValue=-1 }
+        at++
+    }
+    if at==0 and end>=2 and raw[0]==48 and (raw[1]==120 or raw[1]==88) {
+        value=0
+        for (i=2;i<end;i++) { digit=evalHex(raw[i]); if digit<0 { throw "invalid number" }; value=value*16+digit }
+        return evalNumber(value)
+    }
+    value=0; denominator=1; decimal=false; digits=0
+    while at<end and raw[at]!=101 and raw[at]!=69 {
+        b=raw[at]; at++
+        if b==46 {
+            if decimal { throw "invalid number" }
+            decimal=true; continue
+        }
+        if not evalDigit(b) { throw "invalid number" }
+        value=value*10+b-48
+        digits++
+        if decimal { denominator*=10 }
+    }
+    if digits==0 { throw "invalid number" }
+    if at<end {
+        at++; sign=1
+        if at<end and (raw[at]==43 or raw[at]==45) {
+            if raw[at]==45 { sign=-1 }
+            at++
+        }
+        exponent=0
+        if at==end { throw "invalid exponent" }
+        while at<end {
+            b=raw[at];at++
+            if not evalDigit(b) { throw "invalid exponent" }
+            exponent=exponent*10+b-48
+            if exponent>256 { throw "exponent limit" }
+        }
+        if sign>0 { value*=10**exponent }
+        else { denominator*=10**exponent }
+    }
+    return evalNumber(signValue*value/denominator)
+}
+class Evaluator {
+    private parser=new EvalParser()
+    private names=[""]
+    private values=array.empty(EvalValue)
+    init() { this.names=array.fill(0,"") }
+    private functions=array.empty(EvalNode)
+    private callDepth=0
+    private loopDepth=0
+    private remaining=0
+    private output=[""]
+    private outputModes=[false]
+    private registry=null(Registry)
+    private tree=null(ObjectTree)
+    private actor=null(.)
+    private func step() {
+        if this.remaining<=0 { throw "evaluation budget exhausted" }
+        this.remaining--
+    }
+    private func equal(a,b) {
+        this.step()
+        if a.kind!=b.kind { return false }
+        if a.kind=="number" { return a.n==b.n }
+        if a.kind=="boolean" { return a.flag==b.flag }
+        if a.kind=="string" { return a.text==b.text }
+        if a.kind=="object" { return a.oid==b.oid }
+        if a.kind=="void" { return true }
+        if #a.items!=#b.items { return false }
+        for (i=0;i<#a.items;i++) {
+            if a.kind=="map" {
+                j=array.indexOf(b.keys,a.keys[i])
+                if j<0 or not this.equal(a.items[i],b.items[j]) { return false }
+            } else if not this.equal(a.items[i],b.items[i]) { return false }
+        }
+        return true
+    }
+    private func sameShape(a,b) {
+        if a.kind!=b.kind { return false }
+        if a.kind!="array" and a.kind!="map" { return true }
+        if #a.items==0 or #b.items==0 { return true }
+        return this.sameShape(a.items[0],b.items[0])
+    }
+    private func bind(name,value) {
+        value.validate(0)
+        position=array.indexOf(this.names,name)
+        if position>=0 {
+            if not this.sameShape(this.values[position],value) { throw "inconsistent variable type" }
+            this.values[position]=value
+        } else {
+            if #this.names>=128 { throw "variable limit" }
+            this.names=array.append(this.names,name)
+            this.values=array.append(this.values,value)
+        }
+        return value
+    }
+    private func control(value) { return value.kind=="return" or value.kind=="break" or value.kind=="continue" }
+    private func userCall(fn,args) {
+        if this.callDepth>=16 { throw "call depth limit" }
+        oldNames=this.names; oldValues=this.values; oldLoops=this.loopDepth
+        this.names=array.fill(0,"");this.values=array.empty(EvalValue)
+        this.callDepth++;this.loopDepth=0
+        result=new EvalValue("void")
+        try {
+            for (i=0;i<#args;i++) { this.bind(fn.kids[i].word,args[i]) }
+            value=this.eval(fn.kids[#fn.kids-1])
+            if value.kind=="return" and #value.items==1 { result=value.items[0] }
+        } catch failure {
+            this.names=oldNames;this.values=oldValues;this.loopDepth=oldLoops;this.callDepth--
+            throw failure
+        }
+        this.names=oldNames;this.values=oldValues;this.loopDepth=oldLoops;this.callDepth--
+        return result
+    }
+    private func binary(op,a,b) {
+        if op=="==" { return evalBool(this.equal(a,b)) }
+        if op=="!=" { return evalBool(not this.equal(a,b)) }
+        if op=="+" and a.kind=="string" and b.kind=="string" { return evalString(a.text+b.text) }
+        x=a.numeric(); y=b.numeric()
+        if op=="+" { return evalNumber(x+y) }
+        if op=="-" { return evalNumber(x-y) }
+        if op=="*" { return evalNumber(x*y) }
+        if op=="/" {
+            if y==0 { throw "divide by zero" }
+            return evalNumber(x/y)
+        }
+        if op=="%" {
+            if y==0 or math.floor(x)!=x or math.floor(y)!=y { throw "integer remainder required" }
+            return evalNumber(x%y)
+        }
+        if op=="**" {
+            if y<0 or y>256 or math.floor(y)!=y or #string(x)*y>4096 { throw "power limit" }
+            return evalNumber(x**y)
+        }
+        if op=="<" { return evalBool(x<y) }
+        if op=="<=" { return evalBool(x<=y) }
+        if op==">" { return evalBool(x>y) }
+        if op==">=" { return evalBool(x>=y) }
+        throw "unsupported operator"
+    }
+    private func live(value) {
+        if value.kind!="object" { throw "object required" }
+        obj=this.registry.resolve(this.actor,value.oid,1)
+        if not obj.exists() { throw "object unavailable" }
+        return obj
+    }
+    private func objectField(obj,name) {
+        if name=="text" { return evalString(obj.text()) }
+        fields=obj.archivedFields()
+        i=fieldOffset(fields,name)
+        if fields[i+1]=="number" { return evalNumber(exactScalar(fields[i+2])) }
+        if fields[i+1]=="boolean" { return evalBool(fields[i+2]=="1") }
+        return evalString(fields[i+2])
+    }
+    private func call(node) {
+        target=node.kids[0]
+        args=array.empty(EvalValue)
+        for (i=1;i<#node.kids;i++) { args=array.append(args,this.eval(node.kids[i])) }
+        fn=target.word
+        if target.kind=="member" and target.kids[0].kind=="name" {
+            fn=target.kids[0].word+"."+fn
+        }
+        if target.kind=="name" {
+            for f in this.functions {
+                if f.word==fn and #f.kids==#args+1 { return this.userCall(f,args) }
+            }
+        }
+        if fn=="io.println" or fn=="io.print" {
+            if #args!=1 { throw "one argument required" }
+            if #this.output>=32 { throw "output limit" }
+            this.output=array.append(this.output,args[0].render())
+            this.outputModes=array.append(this.outputModes,fn=="io.println")
+            return new EvalValue("void")
+        }
+        if fn=="string" and #args==1 { return evalString(args[0].render()) }
+        if fn=="number" and #args==1 {
+            if args[0].kind=="number" { return args[0] }
+            if args[0].kind=="boolean" {
+                if args[0].flag { return evalNumber(1) }; return evalNumber(0)
+            }
+            return evalLiteral(args[0].textual())
+        }
+        if fn=="math.floor" and #args==1 { return evalNumber(math.floor(args[0].numeric())) }
+        if fn=="math.ceil" and #args==1 { x=args[0].numeric(); return evalNumber(0-math.floor(0-x)) }
+        if fn=="math.abs" and #args==1 { x=args[0].numeric(); if x<0 { x=0-x }; return evalNumber(x) }
+        if fn=="math.gcd" and #args==2 {
+            a=args[0].numeric(); b=args[1].numeric()
+            if math.floor(a)!=a or math.floor(b)!=b { throw "integer gcd required" }
+            return evalNumber(math.gcd(a,b))
+        }
+        if fn=="array.append" and #args==2 {
+            if args[0].kind!="array" or #args[0].items>=256 { throw "array limit" }
+            if #args[0].items>0 and not this.sameShape(args[0].items[0],args[1]) { throw "inconsistent array type" }
+            v=new EvalValue("array");v.items=array.append(args[0].items,args[1]);v.validate(0);return v
+        }
+        if fn=="map.contains" and #args==2 {
+            if args[0].kind!="map" { throw "map required" }
+            return evalBool(array.contains(args[0].keys,args[1].textual()))
+        }
+        if fn=="string.contains" and #args==2 { return evalBool(string.contains(args[0].textual(),args[1].textual())) }
+        if fn=="string.slice" and #args==3 {
+            text=args[0].textual(); start=args[1].numeric(); end=args[2].numeric()
+            if start<0 or end<start or end>#text or math.floor(start)!=start or math.floor(end)!=end { throw "string bounds" }
+            return evalString(string.slice(text,start,end))
+        }
+        if target.kind=="member" {
+            value=this.eval(target.kids[0]); obj=this.live(value)
+            if target.word=="name" and #args==0 { return evalString(obj.name()) }
+            if target.word=="count" and #args==0 { return evalNumber(obj.count()) }
+            if target.word=="type" and #args==0 { return evalString(obj.type()) }
+            if target.word=="field" and #args==1 { return this.objectField(obj,args[0].textual()) }
+            if target.word=="id" and #args==0 { return evalNumber(value.oid) }
+        }
+        throw "unsupported call"
+    }
+    private func eval(node) {
+        this.step()
+        kind=node.kind
+        if kind=="number" { return evalLiteral(node.word) }
+        if kind=="string" { return evalString(node.word) }
+        if kind=="boolean" { return evalBool(node.word=="true") }
+        if kind=="root" { return evalObject(1) }
+        if kind=="name" {
+            position=array.indexOf(this.names,node.word)
+            if position<0 { throw "unbound variable" }
+            return this.values[position]
+        }
+        if kind=="member" {
+            value=this.eval(node.kids[0]); obj=this.live(value)
+            child=this.tree.relative(this.actor,obj,node.word)
+            if not child.exists() { throw "object unavailable" }
+            return evalObject(this.registry.id(child))
+        }
+        if kind=="call" { return this.call(node) }
+        if kind=="index" { value=this.eval(node.kids[0]); return value.index(this.eval(node.kids[1])) }
+        if kind=="unary" {
+            value=this.eval(node.kids[0])
+            if node.word=="not" or node.word=="!" { return evalBool(not value.boolean()) }
+            if node.word=="#" {
+                if value.kind=="array" or value.kind=="map" { return evalNumber(#value.items) }
+                if value.kind=="string" { return evalNumber(#value.text) }
+                throw "length requires collection or text"
+            }
+            if node.word=="-" { return evalNumber(0-value.numeric()) }
+            return evalNumber(value.numeric())
+        }
+        if kind=="binary" {
+            a=this.eval(node.kids[0])
+            if node.word=="and" {
+                if not a.boolean() { return evalBool(false) }
+                return evalBool(this.eval(node.kids[1]).boolean())
+            }
+            if node.word=="or" {
+                if a.boolean() { return evalBool(true) }
+                return evalBool(this.eval(node.kids[1]).boolean())
+            }
+            b=this.eval(node.kids[1]); return this.binary(node.word,a,b)
+        }
+        if kind=="array" or kind=="map" {
+            v=new EvalValue(kind)
+            if kind=="array" {
+                for item in node.kids {
+                    value=this.eval(item)
+                    if #v.items>0 and not this.sameShape(v.items[0],value) { throw "inconsistent array type" }
+                    v.items=array.append(v.items,value)
+                }
+            } else {
+                for (i=0;i<#node.kids;i+=2) {
+                    key=this.eval(node.kids[i]).textual()
+                    value=this.eval(node.kids[i+1])
+                    if #v.items>0 and not this.sameShape(v.items[0],value) { throw "inconsistent map type" }
+                    j=array.indexOf(v.keys,key)
+                    if j<0 { v.keys=array.append(v.keys,key); v.items=array.append(v.items,value) }
+                    else { v.items[j]=value }
+                }
+            }
+            v.validate(0)
+            return v
+        }
+        if kind=="assign" {
+            target=node.kids[0];value=this.eval(node.kids[1])
+            if target.kind=="index" {
+                name=target.kids[0].word
+                position=array.indexOf(this.names,name)
+                if position<0 { throw "unbound variable" }
+                old=this.values[position]; indexValue=this.eval(target.kids[1])
+                if node.word!="=" { value=this.binary(string.slice(node.word,0,1),old.index(indexValue),value) }
+                next=new EvalValue(old.kind);next.items=old.items;next.keys=old.keys
+                if old.kind=="array" {
+                    idx=indexValue.numeric()
+                    if idx<0 or idx>=#old.items or math.floor(idx)!=idx { throw "array bounds" }
+                    if not this.sameShape(old.items[idx],value) { throw "inconsistent array type" }
+                    next.items[idx]=value
+                } else if old.kind=="map" {
+                    text=indexValue.textual();idx=array.indexOf(old.keys,text)
+                    if #old.items>0 and not this.sameShape(old.items[0],value) { throw "inconsistent map type" }
+                    if idx<0 {
+                        next.keys=array.append(old.keys,text);next.items=array.append(old.items,value)
+                    } else { next.items[idx]=value }
+                } else { throw "index requires array or map" }
+                this.bind(name,next);return value
+            }
+            name=target.word
+            if node.word!="=" {
+                position=array.indexOf(this.names,name)
+                if position<0 { throw "unbound variable" }
+                value=this.binary(string.slice(node.word,0,1),this.values[position],value)
+            }
+            return this.bind(name,value)
+        }
+        if kind=="block" {
+            result=new EvalValue("void")
+            for item in node.kids {
+                result=this.eval(item)
+                if this.control(result) { return result }
+            }
+            return result
+        }
+        if kind=="void" { return new EvalValue("void") }
+        if kind=="func" {
+            if this.callDepth!=0 or this.loopDepth!=0 { throw "function declaration requires terminal scope" }
+            if #node.kids>17 { throw "parameter limit" }
+            params=array.fill(0,"")
+            for (i=0;i<#node.kids-1;i++) {
+                name=node.kids[i].word
+                if array.contains(params,name) { throw "duplicate parameter" }
+                params=array.append(params,name)
+            }
+            for (i=0;i<#this.functions;i++) {
+                if this.functions[i].word==node.word and #this.functions[i].kids==#node.kids {
+                    this.functions[i]=node;return new EvalValue("void")
+                }
+            }
+            if #this.functions>=64 { throw "function limit" }
+            this.functions=array.append(this.functions,node)
+            return new EvalValue("void")
+        }
+        if kind=="return" {
+            if this.callDepth==0 { throw "return outside function" }
+            control=new EvalValue("return")
+            if #node.kids==1 { control.items=[this.eval(node.kids[0])] }
+            return control
+        }
+        if kind=="break" or kind=="continue" {
+            if this.loopDepth==0 { throw "loop control outside loop" }
+            return new EvalValue(kind)
+        }
+        if kind=="if" {
+            if this.eval(node.kids[0]).boolean() { return this.eval(node.kids[1]) }
+            if #node.kids==3 { return this.eval(node.kids[2]) }
+            return new EvalValue("void")
+        }
+        if kind=="while" {
+            this.loopDepth++
+            while this.eval(node.kids[0]).boolean() {
+                value=this.eval(node.kids[1])
+                if value.kind=="break" { break }
+                if value.kind=="return" { this.loopDepth--; return value }
+            }
+            this.loopDepth--;return new EvalValue("void")
+        }
+        if kind=="for" {
+            this.eval(node.kids[0]);this.loopDepth++
+            while this.eval(node.kids[1]).boolean() {
+                value=this.eval(node.kids[3])
+                if value.kind=="break" { break }
+                if value.kind=="return" { this.loopDepth--;return value }
+                this.eval(node.kids[2])
+            }
+            this.loopDepth--;return new EvalValue("void")
+        }
+        if kind=="foreach" {
+            collection=this.eval(node.kids[0])
+            if collection.kind!="array" { throw "for-in requires array" }
+            this.loopDepth++
+            for element in collection.items {
+                this.bind(node.word,element)
+                value=this.eval(node.kids[1])
+                if value.kind=="break" { break }
+                if value.kind=="return" { this.loopDepth--;return value }
+            }
+            this.loopDepth--;return new EvalValue("void")
+        }
+        throw "unsupported syntax"
+    }
+    func evaluate(text,registry,tree,actor) {
+        this.registry=registry; this.tree=tree; this.actor=actor
+        this.remaining=4096; this.output=array.fill(0,"");this.outputModes=array.fill(0,false)
+        this.callDepth=0;this.loopDepth=0
+        previous=this.names
+        previousValues=this.values
+        previousFunctions=this.functions
+        try {
+            program=this.parser.parse(text)
+            result=this.eval(program)
+            display=result.render()
+            for (i=0;i<#this.output;i++) {
+                if this.outputModes[i] { io.println(this.output[i]) }
+                else { io.print(this.output[i]) }
+            }
+            return display
+        } catch failure {
+            this.names=previous
+            this.values=previousValues
+            this.functions=previousFunctions
+            throw failure
+        }
+    }
+}
