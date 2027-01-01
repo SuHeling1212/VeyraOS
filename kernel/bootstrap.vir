@@ -1,0 +1,86 @@
+import "objects.vir"
+import "store.vir"
+
+// Disk data never supplies authority, native pointers or executable methods.
+// A root descriptor must match this kernel before any graph can be mounted.
+func rootDefinition() { return "class Root extends Resource {\n    init() { super(\".\") }\n}" }
+
+class Bootstrap {
+    private repair=[false,false]
+    private enabled=false
+    private payload=""
+    private total=0
+    private types=""
+    func manifest() {
+        if this.types=="" { return kernelTypes() }
+        return this.types
+    }
+    func read() {
+        if native.graphAvailable()!=1 { return }
+        this.enabled=true
+        blank=true
+        found=false
+        for bank in [2,3] {
+            if native.diskIO(0,bank)!=1 { throw "root read failed" }
+            if native.diskBlank()==0 { blank=false }
+            if native.diskCheck()!=1 {
+                this.repair[bank-2]=true
+                continue
+            }
+            input=new Stream()
+            input.limit=native.diskEnd()
+            if input.get()!="VeyraRoot1" or input.get()!="Root" or input.get()!="Resource" or input.get()!="." or input.get()!="1" {
+                throw "invalid root descriptor"
+            }
+            if input.get()!=rootDefinition() { throw "invalid root definition" }
+            schema=input.get()
+            if schema!=kernelTypes() { throw "incompatible kernel classes" }
+            this.types=schema
+            body=input.get()
+            count=number(input.get())
+            if input.pos!=input.limit or count<0 or math.floor(count)!=count { throw "invalid root state" }
+            if found and (body!=this.payload or count!=this.total) { throw "root disagreement" }
+            this.payload=body
+            this.total=count
+            found=true
+        }
+        if not found and not blank { throw "invalid root banks" }
+    }
+    func restore(root) {
+        root.edit(this.payload)
+        root.restoreCount(this.total)
+    }
+    // Never initialize reserved blocks until both older stores have validated.
+    func commit(root) {
+        if not this.enabled { return }
+        for bank in [2,3] {
+            if not this.repair[bank-2] { continue }
+            out=new Stream()
+            out.put("VeyraRoot1")
+            out.put(root.type())
+            out.put("Resource")
+            out.put(root.name())
+            out.put("1")
+            out.put(rootDefinition())
+            out.put(kernelTypes())
+            out.put(root.text())
+            out.put(string(root.count()))
+            if native.diskSeal(1,out.pos)!=1 or native.diskIO(1,bank)!=1 or native.diskIO(4,0)!=1 { throw "root write failed" }
+        }
+    }
+}
+
+// ABI manifest: an omitted second component denotes a class without a base.
+func kernelTypes() {
+    return "Application:Resource,ArchivedRecord:Resource,Board,Bootstrap,Channel,Class:Resource,Device:Resource,Devices,Disk:Device,Display:Device,Driver:Device,Entry,Epoch,Frame:Memory,Grant,Graph,Jobs,Keyboard:Device,Memory:Resource,Mouse:Device,Network:Resource,NetworkDevice:Device,Note,ObjectTree,Policy,ProbeContext,Process:Resource,Registry,RegistryKey,Resource,Root:Resource,Scheduler,Selection,Serial:Driver,Store,Stream,String:Value,TerminalChannel,Thread:Resource,Value:Resource,WallClock:Driver,WriteTicket"
+}
+
+func mountClasses(registry,tree,classes,manifest) {
+    for spec in string.split(manifest,",") {
+        parts=string.split(spec,":")
+        base=""
+        if #parts==2 { base=parts[1] }
+        descriptor=registry.adopt(new Class(parts[0],base))
+        assert(tree.bind(registry.root(),classes,parts[0],descriptor))
+    }
+}

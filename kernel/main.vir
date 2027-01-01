@@ -1,3 +1,4 @@
+import "bootstrap.vir"
 import "inspection.vir"
 import "board.vir"
 import "power.vir"
@@ -33,8 +34,15 @@ assert(native.taskRelease(probe)==1)
 assert(native.resume(probe,10000)==-1)
 page.close()
 io.println("K2 page isolation")
+bootDisk=detected and board.disk()
+bootstrap=new Bootstrap()
+bootError=""
+if bootDisk {
+    try { bootstrap.read() } catch problem { bootError=problem }
+}
 registry=new Registry()
 root=registry.root()
+if bootError=="" { bootstrap.restore(root) }
 serial=new Serial()
 screen=registry.adopt(serial)
 folder=registry.create("objects")
@@ -181,12 +189,14 @@ class Note {
 Persistent=null(Graph)
 storageReady=false
 try {
-    if not detected or not board.disk() { throw "disk unavailable" }
+    if bootError!="" { throw bootError }
+    if not bootDisk { throw "disk unavailable" }
     io.println("K13 VirtIO")
     Workspace=new Store()
     if native.graphAvailable()==1 {
         Persistent=new Graph(registry,tree)
     }
+    bootstrap.commit(root)
     if not Workspace.has("Docs.Note") {
         saved=new Note("维瑞尔") at Workspace.Docs.Note
         io.println("created")
@@ -224,6 +234,8 @@ if netNode.exists() {
     assert(tree.bind(root,network,"eth0",netNode))
     assert(tree.bind(root,network,"udp",udpNode))
 }
+mountClasses(registry,tree,classes,bootstrap.manifest())
+assert(tree.lookup(root,".classes.Root").type()=="Class")
 jobs=new Jobs(registry,tree,processes,apps)
 assert(tree.lookup(root,".")==root)
 assert(tree.lookup(root,".devices.serial")==screen)

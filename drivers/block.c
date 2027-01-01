@@ -169,7 +169,8 @@ U virel_u64_2_graphIO(U write,U bank) {
 }
 U virel_u64_0_graphCRC(void) { return MEM(W,DATA+12); }
 U virel_u64_2_diskIO(U op,U bank) {
-    if(bank>=2) return 0;
+    // Blocks 2 and 3 hold redundant root descriptors on full-size disks.
+    if(bank>=4 || (bank>=2 && !virel_u64_0_graphAvailable())) return 0;
     if(!transfer(op,bank)) return 0;
     if(!op && MEM(W,DATA+8)>4096) MEM(W,DATA+8)=0xffffffffu;
     return 1;

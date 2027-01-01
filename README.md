@@ -2,6 +2,26 @@
 
 Virel 编写的 ARM64 实验内核。目标为 QEMU virt、GICv3、Cortex-A57、320 MiB、PL011。冷启动时在 EL1 执行内核自检，调度两个隔离的 EL0 任务，随后进入串口控制台与磁盘任务调度循环。有独立的实验对象盘，可启动独立的 Virel 串口工作台。目前没有图形桌面或登录界面。
 
+## 根对象和系统类
+
+内核对象树以 `.` 为根。EL1 用 `tree.lookup(root,".devices.serial")` 做绝对查找，或用 `tree.relative(actor,start,"serial")` 从已有对象出发。路径不授予权限。只有本注册表的根实例拥有全局管理权，不能转移其所有权或注销它。EL0 仍受现有调用接口和安装空间约束。编译器还不能直接编译前导点表达式。
+
+| 内核路径 | 内容 |
+|---|---|
+| `.classes` | 类名和直接基类描述符 |
+| `.processes.pN.tM` | 运行时 OID 为 N 的进程和上下文 M 的线程，退出时解除绑定 |
+| `.applications.launchN` | 槽位启动授权对象，槽位可能为空 |
+| `.devices.serial` | 串口本身，和旧输出端点共用身份 |
+| `.devices.clock`、`.devices.disk` | 时钟和可用对象盘的端点 |
+| `.network.eth0`、`.network.udp` | 网卡和 UDP 的授权端点 |
+| `.user` | 普通的空对象，无内核账号特权 |
+
+仅声明了 Display、Keyboard、Mouse 类型，尚无相应硬件驱动。ProbeContext 仅用于启动自检。Process 和 Thread 是运行时对象，重启后不恢复执行。
+
+512 KiB 及更大的专用镜像在第 2 和第 3 个 4 KiB 块保存两份根记录，块号从 0 开始。请先备份旧镜像。根记录包含 Root 定义、名称、OID、初始数据和类清单。启动时先读取记录，按内核内置定义校验，再由内核构造根实例。磁盘代码不会执行。类名、继承关系或根定义不兼容时进入恢复控制台，升级需要迁移。旧 Store 和 Graph 均通过校验后才初始化空白副本或修复单份损坏。根记录不负责保存后续任意字段修改。小镜像保留旧模式。
+
+构建后运行 `python3 tests/root.py` 检查类清单、重启、损坏恢复和伪造类型拒绝。修改类定义后需同步检查 `kernel/bootstrap.vir` 及旧盘兼容性。
+
 ## 启动
 
 在包含 build/veyra.elf 的发布目录执行 ./run.sh。需要 qemu-system-aarch64。结束时可在串口按 Ctrl+] 再输入 !o。无交互检查使用 python3 tests/boot.py，会核对每条串口输出，回送中文、NUL 和 0xff，随后结束虚拟机。
@@ -91,11 +111,11 @@ EL1 创建唯一的 Registry。根对象 OID 为 1，启动时第二个对象为
 
 测试客户端用 CPU.request(2 ** 63 + oid) 在当前进程选择目标，低半区沿用 K7 数值上报。内核按实际调度的主体检查权限。进程只保存编号，输出时重新解析并核对设备策略，不能用另一个可写对象替代串口。readable 和 writableTarget 只记录选择时的测试结果，不作为权限凭据。客户端并未获得 EL1 引用。
 
-范围限于内核注册的 Resource。普通 Virel 实例不会自动提升。K9 的 OID 不跨重启。磁盘任务的 Job 在启动时登记，退出时统一注销。tests/registry.vir 循环检查 1024 个对象的注销、失效编号和位置更新。
+范围限于内核注册的 Resource。普通 Virel 实例不会自动提升。K9 的 OID 不跨重启。磁盘任务的 Process 在启动时登记，退出时统一注销。tests/registry.vir 循环检查 1024 个对象的注销、失效编号和位置更新。
 
 ## K10 到 K15
 
-- K10 的 Directory 由受信内核从系统根按点分路径逐层查找，逐项检查读权限。支持给同一资源绑定多个名称，移除别名不销毁目标。
+- K10 的 ObjectTree 由受信内核从系统根按点分路径逐层查找，逐项检查读权限。支持给同一资源绑定多个名称，移除别名不销毁目标。
 - K11 释放执行上下文时清除选择的对象编号。主体可以比任务活得更久。注销主体时清除其授权，仍存活的资源由系统根接管。
 - K12 动态任务选择 OID 后可调用 CPU.invoke(1) 查询计数、CPU.invoke(2) 增加计数。内核按读写权限分派，成功返回计数加一，拒绝返回零。仅提供这两个方法，未开放任意方法调用。
 - K13 的 drivers/block.c 是特权 ARM64 原生驱动，使用 QEMU VirtIO MMIO 现代协议、单请求队列和 FLUSH。旧记录区使用专用镜像前 8192 字节。默认镜像在 build/objects.raw。可设置 VEYRA_DISK 指向专用测试镜像，请勿传入真实磁盘。
@@ -112,7 +132,7 @@ if not Workspace.has("Docs.Note") {
 restored=Workspace.load("Docs.Note",new Note(""))
 ```
 
-旧版 Store 中 at 只在创建时提交一次，后续修改调用 save。load 填充同类型实例，不恢复旧引用身份。unroot(path) 取消根标记，之后调用 collect() 回收不可达记录。普通 destroy 不会自动删除磁盘记录。Store 仅支持受信任 EL1 的单写者，存储路径与运行时 Directory 分开，尚未持久化授权、任意嵌套对象或进程。
+旧版 Store 中 at 只在创建时提交一次，后续修改调用 save。load 填充同类型实例，不恢复旧引用身份。unroot(path) 取消根标记，之后调用 collect() 回收不可达记录。普通 destroy 不会自动删除磁盘记录。Store 仅支持受信任 EL1 的单写者，存储路径与运行时 ObjectTree 分开，尚未持久化授权、任意嵌套对象或进程。
 
 运行 ./build.sh 后执行 python3 tests/recovery.py，会使用独立临时盘反复冷启动，验证数据校验、回退、拒绝无效磁盘、显式更新和循环回收。测试期间会临时构建包含 tests/gc.vir 的镜像，结束后重建常规镜像。
 
@@ -134,7 +154,7 @@ arch/arm64/virt.h 负责板级设备映射、代码装载映射、动态上下�
 
 新建镜像默认 512 KiB。前 8 KiB 保留给 K15 Store，偏移 256 KiB 和 384 KiB 各有一份 128 KiB 图快照。小于 512 KiB 的旧镜像只启用旧记录功能。升级前先备份，关机后可用 Python 对恰好 8192 字节的原版专用镜像追加 516096 个零字节。不要让其他数据占用这些区域。
 
-内核中 Persistent 为挂在 Directory 上的 Graph，以下代码在初始化完成后使用。
+内核中 Persistent 为挂在 ObjectTree 上的 Graph，以下代码在初始化完成后使用。
 
 ```text
 doc=new String("一份文档") at Persistent.Memo
@@ -244,7 +264,7 @@ VEYRA_TEST_SMP=1 ./build.sh 后执行 VEYRA_CPUS=4 python3 tests/boot.py 会额�
 
 ## 线程
 
-磁盘程序的 Job 是进程对象，持有对象授权、输入队列、安装身份和动态页。调度单位是 Thread，各有上下文、独立栈、TLS、等待状态和时钟期限。单核轮转或多核并行运行，同一进程可以占用多个核。控制台暂停、恢复和终止作用于整个进程。主线程结束或异常时回收所有子线程，子线程单独异常则只结束该线程。
+磁盘程序的 Process 是进程对象，持有对象授权、输入队列、安装身份和动态页。调度单位是 Thread，各有上下文、独立栈、TLS、等待状态和时钟期限。单核轮转或多核并行运行，同一进程可以占用多个核。控制台暂停、恢复和终止作用于整个进程。主线程结束或异常时回收所有子线程，子线程单独异常则只结束该线程。
 
 | 调用 | 行为 |
 |---|---|

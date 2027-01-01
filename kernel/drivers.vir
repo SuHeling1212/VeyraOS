@@ -102,3 +102,13 @@ class Network extends Resource {
 class Application extends Resource {
     init(slot) { super("launch"+string(slot)) }
 }
+// Offline device types. Discovery must supply real hardware before mounting.
+class Display extends Device {
+    init() { super("display") }
+}
+class Keyboard extends Device {
+    init() { super("keyboard") }
+}
+class Mouse extends Device {
+    init() { super("mouse") }
+}
