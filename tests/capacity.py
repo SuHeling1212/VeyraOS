@@ -90,7 +90,7 @@ with tempfile.TemporaryDirectory() as tmp:
             vm.stdin.flush()
             return vm.stdout.readline().strip()
         assert query('.system.memory').startswith(b'Memory memory #')
-        return int(query('field usedPages'))
+        return int(query('field nonKernelHeapPages'))
 
     try:
         # Real physical-page accounting through the same root object API.
@@ -102,7 +102,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 for line in vm.stdout:
                     if b'K15 recovery' in line: break
                 baseline=pool_usage(vm)
-                print('baseline physical pool pages',baseline,flush=True)
+                print('baseline non-kernel physical pool pages',baseline,flush=True)
             finally:
                 signal.alarm(0)
                 vm.terminate()
@@ -117,7 +117,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     print(got,flush=True)
                     assert got==expected.encode(),expected
                 after=pool_usage(vm)
-                print('after lightweight applications',after,flush=True)
+                print('non-kernel pages after lightweight applications',after,flush=True)
                 assert after==baseline,(baseline,after)
             finally:
                 signal.alarm(0)
@@ -137,7 +137,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 assert min(counts)>0 and abs(counts[0]-counts[1])<=1
                 assert vm.stdout.readline().strip()==b'app exited'
                 after=pool_usage(vm)
-                print('after resident applications',after,flush=True)
+                print('non-kernel pages after resident applications',after,flush=True)
                 assert after==baseline,(baseline,after)
             finally:
                 signal.alarm(0)

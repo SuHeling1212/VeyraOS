@@ -11,3 +11,6 @@ io.println("EL1 runtime heap growth and collection")
 io.println(heapBefore)
 io.println(heapPeak)
 io.println(heapAfter)
+
+assert(native.kernelReserveSelfTest()==1)
+io.println("EL1 emergency pool exhausted and recovered")

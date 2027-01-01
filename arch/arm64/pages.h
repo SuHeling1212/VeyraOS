@@ -16,7 +16,7 @@ _Static_assert(0x45590000UL+64*EXTENTS <= POOL_BASE,"page metadata overlap");
 U virel_u64_0_poolUsed(void) {
     U total=0;
     for(U i=0;i<EXTENTS;i++) {
-        if(EXTENT_OWNER(i)==SPLIT) {
+        if(EXTENT_OWNER(i)==SPLIT || EXTENT_OWNER(i)==KERNEL_RESERVE_OWNER) {
             for(U w=0;w<8;w++) {
                 U bits=USED(i,w);
                 while(bits) { total++; bits&=bits-1; }
@@ -27,33 +27,55 @@ U virel_u64_0_poolUsed(void) {
 }
 U virel_u64_0_poolCapacity(void) { return EXTENTS*512; }
 
+static U takeSplitPage(U i) {
+    for(U w=0;w<8;w++) {
+        U bits=~USED(i,w);
+        if(!bits) continue;
+        U bit=__builtin_ctzl(bits);
+        USED(i,w)|=1UL<<bit;
+        U addr=POOL+i*BLOCK+4096*(64*w+bit);
+        clearWords(addr,4096);
+        return addr;
+    }
+    return 0;
+}
 static U takePage(void) {
     U freeBlock=EXTENTS;
     for(U i=0;i<EXTENTS;i++) {
         if(!EXTENT_OWNER(i) && freeBlock==EXTENTS) freeBlock=i;
         if(EXTENT_OWNER(i)!=SPLIT) continue;
-        for(U w=0;w<8;w++) {
-            U bits=~USED(i,w);
-            if(!bits) continue;
-            U bit=__builtin_ctzl(bits);
-            USED(i,w)|=1UL<<bit;
-            U addr=POOL+i*BLOCK+4096*(64*w+bit);
-            clearWords(addr,4096);
-            return addr;
-        }
+        U p=takeSplitPage(i);
+        if(p) return p;
     }
     if(freeBlock==EXTENTS) return 0;
     EXTENT_OWNER(freeBlock)=SPLIT;
-    USED(freeBlock,0)=1;
-    U addr=POOL+freeBlock*BLOCK;
-    clearWords(addr,4096);
-    return addr;
+    return takeSplitPage(freeBlock);
+}
+// Only kernel virtual mappings may draw from the emergency margin. Regular
+// pages always win; process creation, frames and user faults never consume it.
+static U takeKernelPage(int emergency) {
+    U p=takePage();
+    if(p || !emergency) return p;
+    for(U i=EXTENTS-KERNEL_RESERVE_EXTENTS;i<EXTENTS;i++) {
+        p=takeSplitPage(i);
+        if(p) return p;
+    }
+    return 0;
+}
+U virel_u64_0_kernelReserveFree(void) {
+    U free=0;
+    for(U i=EXTENTS-KERNEL_RESERVE_EXTENTS;i<EXTENTS;i++)
+        for(U w=0;w<8;w++) {
+            U bits=~USED(i,w);
+            while(bits) { free++; bits&=bits-1; }
+        }
+    return free;
 }
 static void dropPage(U addr) {
     U i=(addr-POOL)/BLOCK,n=(addr>>12)&511;
     USED(i,n/64)&=~(1UL<<(n%64));
     for(U w=0;w<8;w++) if(USED(i,w)) return;
-    EXTENT_OWNER(i)=0;
+    if(EXTENT_OWNER(i)!=KERNEL_RESERVE_OWNER) EXTENT_OWNER(i)=0;
 }
 // Short contiguous runs for the PCB and device rings. A bitmap word
 // boundary is not a physical boundary. Never cross a 2 MiB extent.

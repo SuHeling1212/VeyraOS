@@ -31,6 +31,8 @@ U virel_u64_0_boardInit(void) {
         WORD(TABLES+8192+i*8)=(0x40000000UL+i*BLOCK)|0x705UL|(3UL<<53);
     invalidate();
     for(U i=0;i<BLOCK;i+=8) WORD(0x45400000UL+i)=0;
+    for(U i=EXTENTS-KERNEL_RESERVE_EXTENTS;i<EXTENTS;i++)
+        WORD(0x45440000UL+8*i)=KERNEL_RESERVE_OWNER;
     for(U i=1;i<4;i++) {
         U root=0x45470000UL+i*4096;
         WORD(root)=WORD(TABLES);

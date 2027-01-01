@@ -37,7 +37,7 @@ static void kernelDiscardRange(U begin,U end) {
         if(n==512) { WORD(cell)=0; invalidate(); dropPage(PHYS(table)); }
     }
 }
-U virel_u64_2_kernelHeapCommit(U begin,U end) {
+static U kernelCommit(U begin,U end,int emergency) {
     if(!kernelSpan(begin,end)) return 0;
     // Reserve only uncommitted pages. Refuse overlaps without changing data.
     for(U a=begin;a<end;a+=4096) {
@@ -47,16 +47,19 @@ U virel_u64_2_kernelHeapCommit(U begin,U end) {
     for(U a=begin;a<end;a+=4096) {
         U dir=kernelDirectoryCell(a);
         if(!WORD(dir)) {
-            U table=takePage();
+            U table=takeKernelPage(emergency);
             if(!table) { kernelDiscardRange(begin,a); return 0; }
             WORD(dir)=table|3;
         }
-        U p=takePage();
+        U p=takeKernelPage(emergency);
         if(!p) { kernelDiscardRange(begin,a+4096); return 0; }
         WORD(kernelLeafCell(a))=p|KERNEL_PAGE_PTE;
     }
     invalidate();
     return 1;
+}
+U virel_u64_2_kernelHeapCommit(U begin,U end) {
+    return kernelCommit(begin,end,0);
 }
 U virel_u64_2_kernelHeapDiscard(U begin,U end) {
     if(!kernelSpan(begin,end)) return 0;
@@ -78,14 +81,14 @@ static U markLimit(U heapLimit) {
     U bytes=heapLimit-KERNEL_HEAP_BASE;
     return KERNEL_MARK_BASE+alignPage(((bytes+23)/24)*8);
 }
-static int commitIfNeeded(U a,U b) { return a==b||virel_u64_2_kernelHeapCommit(a,b); }
+static int commitIfNeeded(U a,U b,int emergency) { return a==b||kernelCommit(a,b,emergency); }
 static void discardIfNeeded(U a,U b) { if(a<b) kernelDiscardRange(a,b); }
-static int tryKernelGrow(U old,U end) {
-    if(!commitIfNeeded(old,end)) return 0;
-    if(!commitIfNeeded(bitmapLimit(old),bitmapLimit(end))) {
+static int tryKernelGrow(U old,U end,int emergency) {
+    if(!commitIfNeeded(old,end,emergency)) return 0;
+    if(!commitIfNeeded(bitmapLimit(old),bitmapLimit(end),emergency)) {
         discardIfNeeded(old,end); return 0;
     }
-    if(!commitIfNeeded(markLimit(old),markLimit(end))) {
+    if(!commitIfNeeded(markLimit(old),markLimit(end),emergency)) {
         discardIfNeeded(bitmapLimit(old),bitmapLimit(end));
         discardIfNeeded(old,end); return 0;
     }
@@ -94,9 +97,9 @@ static int tryKernelGrow(U old,U end) {
 U virel_u64_2_kernelHeapGrow(U old,U wanted) {
     if(old!=WORD(KERNEL_HEAP_CONTROL+8)||old<KERNEL_HEAP_BASE||old>=wanted||wanted>KERNEL_VA_END||(old&4095)) return 0;
     U hint=(wanted+BLOCK-1)&~(BLOCK-1);
-    if(tryKernelGrow(old,hint)) return hint;
+    if(tryKernelGrow(old,hint,0)) return hint;
     U minimum=alignPage(wanted);
-    if(minimum!=hint&&tryKernelGrow(old,minimum)) return minimum;
+    if(tryKernelGrow(old,minimum,1)) return minimum;
     return 0;
 }
 U virel_u64_2_kernelHeapTrim(U live,U old) {

@@ -6,3 +6,7 @@
 #ifdef TEST_PRESSURE
 #include "../tests/pressure.h"
 #endif
+
+#ifdef TEST_KERNEL_RESERVE
+#include "../tests/reserve.h"
+#endif

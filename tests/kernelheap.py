@@ -20,6 +20,8 @@ with tempfile.TemporaryDirectory() as tmp:
                 before,peak,after=(int(vm.stdout.readline()) for _ in range(3))
                 assert peak>before+4096 and after<peak-2048,(before,peak,after)
                 print('physical pages before/peak/after EL1 GC:',before,peak,after,flush=True)
+                assert vm.stdout.readline().strip()==b'EL1 emergency pool exhausted and recovered'
+                print('EL1 emergency pool exhausted and recovered',flush=True)
             finally:
                 signal.alarm(0)
                 vm.terminate()

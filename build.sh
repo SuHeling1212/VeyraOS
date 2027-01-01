@@ -10,7 +10,11 @@ aarch64-linux-gnu-gcc -DVEYRA_RAM_MIB="$ram" -c arch/arm64/enter.S -o build/ente
 aarch64-linux-gnu-gcc -DVEYRA_RAM_MIB="$ram" -c arch/arm64/boot.S -o build/boot.o
 pressure_flag=
 if test "${VEYRA_PRESSURE:-0}" = 1; then pressure_flag=-DTEST_PRESSURE; fi
-aarch64-linux-gnu-gcc ${pressure_flag:-} -DVEYRA_RAM_MIB="$ram" -c -O2 -ffreestanding -mgeneral-regs-only -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector drivers/virt.c -o build/virt.o
+heap_flag=
+if test "${VEYRA_EL1_HEAP:-0}" = 1; then heap_flag=-DVEYRA_EL1_HEAP; fi
+reserve_flag=
+if test "${VEYRA_TEST_KERNEL_HEAP:-0}" = 1; then reserve_flag=-DTEST_KERNEL_RESERVE; fi
+aarch64-linux-gnu-gcc ${reserve_flag:-} ${heap_flag:-} ${pressure_flag:-} -DVEYRA_RAM_MIB="$ram" -c -O2 -ffreestanding -mgeneral-regs-only -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector drivers/virt.c -o build/virt.o
 entry=kernel/main.vir
 if test "${VEYRA_PRESSURE:-0}" = 1; then
     mkdir -p build/check

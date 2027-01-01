@@ -13,3 +13,12 @@
 #define KERNEL_META_BASE 0x7f80000000
 #define KERNEL_HEAP_BASE 0x7fc0000000
 #define KERNEL_VA_END 0x8000000000
+
+// A small emergency margin in the SAME physical pool, only for the elastic
+// EL1 runtime. Not a separate heap or fixed quota on process count.
+#ifdef VEYRA_EL1_HEAP
+#define KERNEL_RESERVE_EXTENTS 2
+#else
+#define KERNEL_RESERVE_EXTENTS 0
+#endif
+#define KERNEL_RESERVE_OWNER 0xfffdUL
