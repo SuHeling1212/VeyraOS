@@ -16,6 +16,51 @@ class Surface extends . {
     private height=0
     private base=0
     active=false
+    // An explicit independent capability to compose and route input, not
+    // a generic read grant on every process or on the device.
+    private managerId=0
+    private keyEvents=[]
+    private mouseEvents=[]
+    private keyHead=0
+    private mouseHead=0
+    private keyCount=0
+    private mouseCount=0
+    func manager() { return this.managerId }
+    func dimensions() { return this.width*65536+this.height }
+    func share(manager) {
+        if this.managerId!=manager { this.revised(); this.clearInput(); this.managerId=manager }
+    }
+    func clearInput() { this.keyCount=0; this.mouseCount=0; this.keyHead=0; this.mouseHead=0 }
+    func event(kind,packet) {
+        if kind==1 {
+            if this.keyCount==128 { return 0 }
+            if #this.keyEvents==0 { this.keyEvents=array.fill(128,0) }
+            this.keyEvents[(this.keyHead+this.keyCount)%128]=packet
+            this.keyCount++
+            return 1
+        }
+        if kind==2 {
+            if this.mouseCount==128 { return 0 }
+            if #this.mouseEvents==0 { this.mouseEvents=array.fill(128,0) }
+            this.mouseEvents[(this.mouseHead+this.mouseCount)%128]=packet
+            this.mouseCount++
+            return 1
+        }
+        return 0
+    }
+    func poll(kind) {
+        if kind==1 and this.keyCount>0 {
+            packet=this.keyEvents[this.keyHead]
+            this.keyHead=(this.keyHead+1)%128; this.keyCount--
+            return packet
+        }
+        if kind==2 and this.mouseCount>0 {
+            packet=this.mouseEvents[this.mouseHead]
+            this.mouseHead=(this.mouseHead+1)%128; this.mouseCount--
+            return packet
+        }
+        return 0
+    }
     init(width,height) { super("surface"); this.width=width; this.height=height }
     func attach(base) { this.base=base; this.active=true }
     public func persistentActor() { return false }
@@ -455,6 +500,9 @@ class Jobs {
                 native.inputEvent(1)
                 native.inputEvent(2)
             }
+            for job in this.active {
+                if job.surface.exists() { job.surface.clearInput() }
+            }
             this.graphicsOwner=candidate
         }
         return 1
@@ -487,7 +535,7 @@ class Jobs {
     }
     private func closeSurface(job) {
         if not job.surface.exists() { return true }
-        if this.graphicsOwner==job { this.graphicsOwner=null(Process) }
+        if this.graphicsOwner==job { assert(this.grantGraphics(this.registry.root(),0)==1) }
         surface=job.surface
         if surface.active {
             if native.surfaceClose(job.context)!=1 { return false }
@@ -525,7 +573,65 @@ class Jobs {
             if this.closeSurface(job) { return 1 }
             return 0
         }
+        own=job.surface
+        if not own.exists() or not own.active { return 0 }
+        // Clients explicitly opt in to the current compositor, identified
+        // by a live Process OID. No authority is inferred from a name/slot.
+        if op==266 { return this.registry.id(own) }
+        if op==275 {
+            if this.graphicsActive() { return this.registry.id(this.graphicsOwner) }
+            return 0
+        }
+        if op==267 {
+            if not job.messageReady() { return 0 }
+            manager=fieldInteger(messageText(job.context,32))
+            if manager==0 { own.share(0); return 1 }
+            if not this.graphicsActive() or this.graphicsOwner==job or manager!=this.registry.id(this.graphicsOwner) { return 0 }
+            own.share(manager)
+            return 1
+        }
+        if op==273 or op==274 {
+            if not this.graphicsActive() or own.manager()!=this.registry.id(this.graphicsOwner) { return 0 }
+            return own.poll(op-272)
+        }
         if this.graphicsOwner!=job or not this.graphicsActive() { return 0 }
+        if op>=269 and op<=272 {
+            if not job.messageReady() { return 0 }
+            fields=string.split(messageText(job.context,160),":")
+            oid=fieldInteger(fields[0])
+            if op==271 {
+                if #fields!=1 or oid<0 { return 0 }
+                next=0
+                for client in this.active {
+                    if client!=job and not client.closing and client.surface.exists() and client.surface.active and client.surface.manager()==this.registry.id(job) {
+                        sid=this.registry.id(client.surface)
+                        if sid>oid and (next==0 or sid<next) { next=sid }
+                    }
+                }
+                return next
+            }
+            client=null(Process)
+            for item in this.active {
+                if item!=job and not item.closing and item.surface.exists() and item.surface.active and item.surface.manager()==this.registry.id(job) and this.registry.id(item.surface)==oid {
+                    client=item; break
+                }
+            }
+            if not client.exists() { return 0 }
+            if op==270 and #fields==1 { return client.surface.dimensions() }
+            if op==269 and #fields==7 {
+                dx=fieldInteger(fields[1]); dy=fieldInteger(fields[2])
+                sx=fieldInteger(fields[3]); sy=fieldInteger(fields[4])
+                w=fieldInteger(fields[5]); h=fieldInteger(fields[6])
+                if dx<0 or dy<0 or sx<0 or sy<0 or w<=0 or h<=0 or dx>320 or sx>320 or dy>200 or sy>200 or w>320 or h>200 { return 0 }
+                return native.surfaceBlit(job.context,client.context,dx,dy,sx,sy,w,h)
+            }
+            if op==272 and #fields==3 {
+                kind=fieldInteger(fields[1]); packet=fieldInteger(fields[2])
+                if packet<=0 or packet>=18446744073709551616 { return 0 }
+                return client.surface.event(kind,packet)
+            }
+            return 0
+        }
         if op==261 { return native.surfacePresent(job.context) }
         if op==263 { return native.inputEvent(1) }
         if op==264 { return native.inputEvent(2) }
@@ -962,7 +1068,7 @@ class Jobs {
     }
     private func syscall(t,registry,screen,space,devices) {
         op=native.eventValue(t.context)
-        if op>=260 and op<=265 {
+        if op>=260 and op<=275 {
             result=0
             try { result=this.graphicsOp(t,op) } catch failure { result=0 }
             t.answer(result)

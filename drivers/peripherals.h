@@ -154,3 +154,25 @@ U virel_u64_5_paintGlyph(U x,U y,U mask,U scale,U color) {
                         AT(W,PIXELS+4*((y+row*scale+j)*VIEW_W+x+col*scale+k))=color;
     return 1;
 }
+
+// Copy a validated rectangle from a client surface into an authorized
+// compositor's private surface. No physical mappings or pointers are shared.
+U virel_u64_8_surfaceBlit(U dest,U source,U dx,U dy,U sx,U sy,U width,U height) {
+    U d=surfaceSlot(dest),s=surfaceSlot(source);
+    if(!d||!s||d==s||!SURFACE_COUNT(d)||!SURFACE_COUNT(s)||!width||!height) return 0;
+    U dw=SURFACE_W(d),dh=SURFACE_H(d),sw=SURFACE_W(s),sh=SURFACE_H(s);
+    if(dx>=dw||dy>=dh||sx>=sw||sy>=sh||width>dw-dx||height>dh-dy||width>sw-sx||height>sh-sy) return 0;
+    // Entire rectangle is checked first, so an invalid last pixel cannot
+    // leave a partially mutated destination.
+    for(U y=0;y<height;y++) for(U x=0;x<width;x++) {
+        U from=(sy+y)*sw+sx+x,to=(dy+y)*dw+dx+x;
+        U fp=messagePage(source,SURFACE_BASE(s)+from/512),tp=messagePage(dest,SURFACE_BASE(d)+to/512);
+        if(!fp||!tp||WORD(fp+8*(from%512))>0xffffff) return 0;
+    }
+    for(U y=0;y<height;y++) for(U x=0;x<width;x++) {
+        U from=(sy+y)*sw+sx+x,to=(dy+y)*dw+dx+x;
+        U fp=messagePage(source,SURFACE_BASE(s)+from/512),tp=messagePage(dest,SURFACE_BASE(d)+to/512);
+        WORD(tp+8*(to%512))=WORD(fp+8*(from%512));
+    }
+    return 1;
+}

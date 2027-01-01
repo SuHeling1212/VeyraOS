@@ -1,6 +1,13 @@
 // Veyra native user ABI: application-facing drawing and input. No hardware
 // address or shared page index appears in the application's source.
 namespace graphics {
+    private func request(text,op) {
+        data=string.encode(text)
+        if #data>160 { return 0 }
+        Shared.store(512,#data)
+        for (i=0;i<#data;i++) { Shared.store(513+i,data[i]) }
+        return CPU.invoke(op)
+    }
     class Surface {
         private first=0
         private w=0
@@ -56,6 +63,20 @@ namespace graphics {
         public func focused() {
             return this.first!=0 and CPU.invoke(265)>0
         }
+        public func id() { return CPU.invoke(266) }
+        public func manager() { return CPU.invoke(275) }
+        public func share(manager) { return graphics.request(string(manager),267)==1 }
+        public func unshare() { return this.share(0) }
+        public func nextClient(after) { return graphics.request(string(after),271) }
+        public func clientSize(id) { return graphics.request(string(id),270) }
+        public func blit(id,dx,dy,sx,sy,width,height) {
+            return graphics.request(string(id)+":"+string(dx)+":"+string(dy)+":"+string(sx)+":"+string(sy)+":"+string(width)+":"+string(height),269)==1
+        }
+        public func route(id,kind,packet) {
+            return graphics.request(string(id)+":"+string(kind)+":"+string(packet),272)==1
+        }
+        public func routedKeyboard() { return CPU.invoke(273) }
+        public func routedMouse() { return CPU.invoke(274) }
         public func keyboard() { return CPU.invoke(263) }
         public func mouse() { return CPU.invoke(264) }
     }
