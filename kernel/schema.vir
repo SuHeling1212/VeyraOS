@@ -15,7 +15,27 @@ class ArchivedRecord extends Resource {
 }
 // Each graph node owns identity and policy independently of its scalar payload.
 // Field triples retain their wire representation, including old exact fractions.
-class Value extends Resource {
+class Data extends Resource {
+    init(name) { super(name) }
+}
+class Binary extends Data {
+    private raw=[]
+    init(name,bytes) {
+        super(name)
+        this.raw=array.fill(#bytes,0)
+        for (i=0;i<#bytes;i++) {
+            b=bytes[i]
+            if b<0 or b>255 or math.floor(b)!=b { throw "invalid octet" }
+            this.raw[i]=b
+        }
+    }
+    public func octets() {
+        copy=array.fill(#this.raw,0)
+        for (i=0;i<#this.raw;i++) { copy[i]=this.raw[i] }
+        return copy
+    }
+}
+class Value extends Data {
     private kind=""
     private fields=[""]
     init(name,kind) {
@@ -52,12 +72,13 @@ class String extends Value {
     }
 }
 func graphType(kind) {
-    return kind=="ArchivedRecord" or kind=="Value" or kind=="String" or kind=="Resource"
+    return kind=="Binary" or kind=="ArchivedRecord" or kind=="Value" or kind=="String" or kind=="Resource"
 }
 func instantiate(kind,name,input) {
     // K19 tags are accepted only at the disk boundary.
     if kind=="Document" { kind="Object" }
     if kind=="AppRecord" { kind="String" }
+    if kind=="Binary" { return new Binary(name,input.getBytes()) }
     obj=null(Resource)
     if kind=="Resource" { obj=new Resource(name) }
     else if kind=="User" {
@@ -85,6 +106,7 @@ func instantiate(kind,name,input) {
     return obj
 }
 func writeFields(out,obj) {
+    if obj.type()=="Binary" { out.putBytes(obj.octets()); return }
     fields=obj.diskFields()
     out.put(string(#fields/3))
     for part in fields { out.put(part) }
