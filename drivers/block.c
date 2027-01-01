@@ -184,22 +184,43 @@ U virel_u64_2_loadApp(U handle,U index) {
     MEM(U,96)=MEM(U,DATA+16);
     W length=MEM(W,DATA+4), expected=MEM(W,DATA+8);
     if(!length || length>BLOCK || length%4) return 0;
-    U dest=WORD(CONTEXT(slot)+312);
+    // Only reuse a live image after comparing all bytes. Never trust CRC
+    // or a disk-supplied installation ID as evidence of code equality.
+    U candidate=0;
+    for(U s=2;s<LIMIT;s++)
+        if(WORD(CONTEXT(s)+864)==length && WORD(CONTEXT(s)+920)==index) {
+            candidate=WORD(SLOT(s)); break;
+        }
+    U table=candidate?candidate:takePage();
+    if(!table) return 0;
     W crc=~0u;
-    for(U i=0;i<length;i++) {
-        if(i%4096==0 && !transfer(0,first+1+i/4096)) return 0;
-        B byte=MEM(B,DATA+(i%4096));
-        *(volatile B *)(dest+i)=byte;
-        crc^=byte;
-        for(int k=0;k<8;k++) crc=(crc>>1)^((0u-(crc&1))&0xedb88320u);
+    for(U offset=0;offset<length;offset+=4096) {
+        if(!transfer(0,first+1+offset/4096)) goto failed;
+        U n=offset/4096;
+        U dest=candidate?PHYS(LEAF(table,n)):takePage();
+        if(!dest) goto failed;
+        if(!candidate) LEAF(table,n)=dest|CODE_PTE;
+        for(U j=0;j<4096 && offset+j<length;j++) {
+            B byte=MEM(B,DATA+j);
+            if(candidate) {
+                if(*(volatile B *)(dest+j)!=byte) goto failed;
+            } else *(volatile B *)(dest+j)=byte;
+            crc^=byte;
+            for(int k=0;k<8;k++) crc=(crc>>1)^((0u-(crc&1))&0xedb88320u);
+        }
+        if(!candidate) for(U j=0;j<4096;j+=32)
+            __asm__ volatile("dc cvau,%0"::"r"(dest+j):"memory");
     }
-    if(~crc!=expected) return 0;
-    for(U i=length;i<BLOCK;i+=4) *(volatile W *)(dest+i)=0;
-    for(U i=0;i<BLOCK;i+=32) __asm__ volatile("dc cvau,%0"::"r"(dest+i):"memory");
-    __asm__ volatile("dsb sy":::"memory");
-    install(slot,dest);
+    if(~crc!=expected) goto failed;
+    WORD(SLOT(slot))=table|3;
+    invalidate();
+    __asm__ volatile("ic iallu; dsb sy; isb":::"memory");
+    WORD(CONTEXT(slot)+920)=index;
     WORD(CONTEXT(slot)+864)=length;
     return 1;
+failed:
+    if(!candidate) releaseTable(table);
+    return 0;
 }
 
 // Exact comparison, not a hash. Snapshot shadow stays inside the EL1 scratch area.

@@ -70,66 +70,17 @@ static void joinCores(void) {
     for(U i=1;i<4;i++)
         while(coreState(i)==2) __asm__ volatile("wfe":::"memory");
 }
-// The lower half of the stack extent is never mapped as a stack. Six
-// private L3 tables and 250 demand pages fit there without moving the guard.
-#define NEXT_PAGE(s) WORD(CONTEXT(s)+904)
-#define END_PAGE(s) WORD(CONTEXT(s)+912)
-static int runtimePage(U s,U l2,U n) {
-    U entry=(WORD(SLOT(s)+8*l2)&~4095UL)+8*n;
-    if(WORD(entry)) return 1; // simultaneous faults on a shared table
-    if(NEXT_PAGE(s)==END_PAGE(s)) {
-        U i=0;
-        while(i<EXTENTS && WORD(0x48040000UL+8*i)) i++;
-        if(i==EXTENTS) return 0;
-        WORD(0x48040000UL+8*i)=s;
-        NEXT_PAGE(s)=POOL+i*BLOCK;
-        END_PAGE(s)=NEXT_PAGE(s)+BLOCK;
-    }
-    U addr=NEXT_PAGE(s);
-    NEXT_PAGE(s)+=4096;
-    clearWords(addr,4096);
-    WORD(entry)=addr|0x747UL|(3UL<<53);
-    return 1;
-}
+#include "pages.h"
 static U createTask(U leader) {
     for(U s=2;s<LIMIT;s++) {
         U ctx=CONTEXT(s);
         if(WORD(ctx+296)) continue;
         if(SERIAL>=0x7ffffffffffffffcUL) return 0;
         clearWords(SLOT(s),16384);
-        U data=0,code=0;
-        for(U i=0;i<EXTENTS;i++) {
-            U owner=0x48040000UL+i*8;
-            if(WORD(owner)) continue;
-            WORD(owner)=s;
-            if(!data) {
-                data=POOL+i*BLOCK;
-                if(leader) break;
-            } else { code=POOL+i*BLOCK; break; }
-        }
-        if(!data) return 0;
-        if(!leader && !code) {
-            WORD(0x48040000UL+8*((data-POOL)/BLOCK))=0;
-            return 0;
-        }
-        clearExtent(data,SERIAL/2);
-        if(code) clearExtent(code,SERIAL/2+1);
-        joinCores();
-        U stack=SLOT(s)+12288;
-        WORD(SLOT(s)+16)=stack|3;
-        for(U j=256;j<512;j++) WORD(stack+j*8)=(data+j*4096)|0x747UL|(3UL<<53);
-        for(U j=0;j<6;j++) WORD(SLOT(s)+8*(3+j))=(data+j*4096)|3;
-        NEXT_PAGE(s)=data+6*4096;
-        END_PAGE(s)=data+BLOCK/2;
-        // Initial working set for startup and non-faulting kernel probes.
-        for(U j=3;j<=5;j++) runtimePage(s,j,0);
-        // Startup writes the GC cursor immediately after the bitmap (up to 256 KiB).
-        for(U j=1;j<=64;j++) runtimePage(s,4,j);
-        WORD(SLOT(s)+64*8)=WORD(SLOT(s)+3*8);
+        WORD(SLOT(s)+16)=(SLOT(s)+12288)|3;
         WORD(SLOT(s)+72)=(SLOT(s)+4096)|3;
-        WORD(ctx+312)=code;
         if(leader) WORD(SLOT(s))=WORD(SLOT(leader));
-        else install(s,code);
+        invalidate();
         WORD(ctx+856)=SLOT(s);
         WORD(ctx+248)=0x805fffd0;
         WORD(ctx+256)=0x80000000;
@@ -169,14 +120,8 @@ U virel_u64_2_threadCreate(U leader,U caller) {
     U s=2;
     while(s<LIMIT && WORD(CONTEXT(s)+296)) s++;
     if(s==LIMIT) return 0;
-    U i=0;
-    while(i<EXTENTS && WORD(0x48040000UL+i*8)) i++;
-    if(i==EXTENTS) return 0;
-    WORD(0x48040000UL+i*8)=s;
-    U ram=POOL+i*BLOCK,stack=SLOT(s)+12288,ctx=CONTEXT(s);
+    U stack=SLOT(s)+12288,ctx=CONTEXT(s);
     clearWords(SLOT(s),16384);
-    clearWords(ram,BLOCK);
-    for(U j=256;j<512;j++) WORD(stack+j*8)=(ram+j*4096)|0x747UL|(3UL<<53);
     WORD(SLOT(root)+8*(158+s))=stack|3;
     invalidate();
     WORD(ctx)=WORD(CONTEXT(from)+8);
@@ -200,6 +145,7 @@ U virel_u64_1_taskRelease(U handle) {
         invalidate();
     }
     for(U n=1;n<=256;n++) if(GRANT(slot,n)) detachPage(slot,n);
+    releasePrivate(slot);
     clearWords(SLOT(slot),16384);
     invalidate();
     for(U i=0;i<EXTENTS;i++) if(WORD(0x48040000UL+i*8)==slot) WORD(0x48040000UL+i*8)=0;
@@ -218,7 +164,21 @@ U virel_u64_2_reply(U task,U value) {
 }
 U virel_u64_1_probePage(U handle) {
     U s=taskSlot(handle);
-    return s?WORD(CONTEXT(s)+312):0;
+    if(!s || WORD(SLOT(s))) return 0;
+    // The boot-only probe is copied by assembly before fault handling runs.
+    // It is identical across all test contexts; keep one shared code extent.
+    U base=0;
+    for(U i=0;i<EXTENTS;i++) if(EXTENT_OWNER(i)==0xfffe) base=POOL+i*BLOCK;
+    if(!base) for(U i=0;i<EXTENTS;i++) if(!EXTENT_OWNER(i)) {
+        EXTENT_OWNER(i)=0xfffe;
+        base=POOL+i*BLOCK;
+        clearWords(base,BLOCK);
+        break;
+    }
+    if(!base || !runtimePage(s,2,511) || !runtimePage(s,3,0)) return 0;
+    for(U i=0;i<=64;i++) if(!runtimePage(s,4,i)) return 0;
+    install(s,base);
+    return base;
 }
 U virel_u64_0_clockMillis(void) {
     U now,hz;

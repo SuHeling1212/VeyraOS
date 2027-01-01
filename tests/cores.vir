@@ -1,7 +1,8 @@
-// Rotate the two startup extents across all four lanes.
+// Exercise all four clearing lanes with explicit region allocations.
 for (turn=0;turn<20;turn++) {
     sample=native.taskCreate()
     assert(sample>0)
+    assert(native.resizeRegion(sample,34)==1)
     assert(native.taskRelease(sample)==1)
 }
 for (secondary=1;secondary<=3;secondary++) {

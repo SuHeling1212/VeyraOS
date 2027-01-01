@@ -1,7 +1,7 @@
 // Private, non-executable EL0 expansion at L2 slots 32..63. Native threads
 // share the leader's table. Managed workers have a separate table.
 #define REGION(s,n) WORD(SLOT(s)+8*(32+(n)))
-#define EXTENT_OWNER(i) WORD(0x48040000UL+8*(i))
+
 static void publishRegion(U root,U n,U descriptor) {
     REGION(root,n)=descriptor;
     for(U s=2;s<LIMIT;s++)
@@ -45,24 +45,42 @@ U virel_u64_2_resizeRegion(U task,U op) {
 // its own GC state. Native threads use the leader's translation table.
 U virel_u64_2_heapBlocks(U task,U op) {
     U s=taskSlot(task);
-    if(!s||op<66||op>73) return 0;
+    if(!s) return 0;
+    // Count 4 KiB pages. Include the four reserved context pages separately
+    // from the shared image. GC data is a subset of private memory.
+    if(op==246) return PRIVATE(s)+4;
+    if(op==247) {
+        U leader=WORD(CONTEXT(s)+872);
+        if(!leader) leader=s;
+        return 1+(WORD(CONTEXT(leader)+864)+4095)/4096;
+    }
+    if(op==248) {
+        U total=0;
+        for(U i=4;i<=8;i++) {
+            U table=WORD(SLOT(s)+8*i);
+            if(table) for(U j=0;j<512;j++) if(LEAF(table,j)) total++;
+        }
+        return total;
+    }
+    if(op<66||op>73) return 0;
     if(WORD(CONTEXT(s)+856)!=SLOT(s)) s=WORD(CONTEXT(s)+872);
     if(s<2||s>=LIMIT) return 0;
     U count=1;
     while(count<8 && WORD(SLOT(s)+8*(64+count))) count++;
     U want=op-65;
     if(want<=count) return count;
-    U selected[7],found=0;
-    for(U i=0;i<EXTENTS && found<want-count;i++)
-        if(!EXTENT_OWNER(i)) selected[found++]=i;
-    if(found!=want-count) return 0;
-    for(U j=0;j<found;j++) {
-        EXTENT_OWNER(selected[j])=s;
-        clearExtent(POOL+BLOCK*selected[j],j);
+    for(U j=count;j<want;j++) {
+        U table=takePage();
+        if(!table) {
+            for(U k=count;k<j;k++) {
+                dropPage(PHYS(WORD(SLOT(s)+8*(64+k))));
+                WORD(SLOT(s)+8*(64+k))=0;
+            }
+            return 0;
+        }
+        WORD(SLOT(s)+8*(64+j))=table|3;
     }
-    joinCores();
-    for(U j=0;j<found;j++)
-        WORD(SLOT(s)+8*(64+count+j))=(POOL+BLOCK*selected[j])|0x745UL|(3UL<<53);
+    PRIVATE(s)+=want-count;
     invalidate();
     return want;
 }
@@ -115,19 +133,26 @@ U virel_u64_1_pageFault(U task) {
     U s=taskSlot(task);
     if(!s) return 0;
     U ctx=CONTEXT(s),esr=WORD(ctx+880),addr=WORD(ctx+888);
-    // L3 translation faults in the private runtime only. Native threads
-    // use the leader's table; managed workers own independent GC pages.
-    if(WORD(ctx+288) && (esr>>26)==0x24 && (esr&0x4bf)==7) {
-        if(addr<0x80600000UL || addr>=0x81200000UL) {
-            if(addr<0x88000000UL || addr>=0x88200000UL) return 0;
-        }
+    // Accept only lower-EL translation faults with valid addresses.
+    if(WORD(ctx+288) && (esr>>26)==0x24 && (esr&0x4be)==6 &&
+       addr>=0x80400000UL && addr<0xc0000000UL) {
         U owner=WORD(ctx+856)==SLOT(s)?s:WORD(ctx+872);
         if(owner<2 || owner>=LIMIT || WORD(ctx+856)!=SLOT(owner)) return 0;
-        if(!runtimePage(owner,(addr-0x80000000UL)/BLOCK,(addr>>12)&511)) return 0;
+        U l2=(addr-0x80000000UL)/BLOCK,n=(addr>>12)&511;
+        if(l2==64) l2=3;
+        if(l2==2 || (l2>=160 && l2<160+CONTEXT_COUNT)) {
+            U thread=l2==2?owner:l2-158;
+            if(n<256 || WORD(SLOT(owner)+8*l2)!=((SLOT(thread)+12288)|3)) return 0;
+            if(!fillLeaf(thread,SLOT(thread)+12288,n)) return 0;
+        } else if((l2>=3 && l2<=8) ||
+                  (l2>=65 && l2<=71 && WORD(SLOT(owner)+8*l2))) {
+            if(!runtimePage(owner,l2,n)) return 0;
+        } else goto sparse;
         invalidate();
         WORD(ctx+288)=0;
         return 1;
     }
+sparse:
     // Lower-EL data abort, valid FAR, L2 translation fault only.
     if(!WORD(ctx+288) || (esr>>26)!=0x24 || (esr&0x4bf)!=6) return 0;
     if(addr<0x90000000UL || addr>=0x94000000UL) return 0;
