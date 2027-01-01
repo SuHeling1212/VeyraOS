@@ -41,7 +41,10 @@ func writeField(obj,request) {
     fields=obj.archivedFields()
     i=fieldOffset(fields,name)
     kind=fields[i+1]
-    if kind=="number" { value=string(fieldInteger(value)) }
+    if kind=="number" {
+        if obj.type()=="Number" { value=string(exactScalar(value)) }
+        else { value=string(fieldInteger(value)) }
+    }
     else if kind=="boolean" {
         if value!="true" and value!="false" { return 0 }
         if value=="true" { value="1" }
@@ -108,7 +111,7 @@ class ValuePacket {
         if this.get()!="VD1" { throw "bad packet" }
         tag=this.get()
         if tag!="Object" and tag!="Array" and tag!="Map" { throw "unknown data type" }
-        item=new Value("",tag)
+        item=collection(tag,"")
         item.edit(this.get())
         count=fieldInteger(this.get())
         if count<0 or count>64 { throw "invalid count" }
@@ -124,16 +127,19 @@ class ValuePacket {
         return item
     }
 }
-func convertData(reg,actor,oid,mode) {
-    source=reg.resolve(actor,oid,1)
-    if not source.exists() { throw "read denied" }
+func convertedData(source,mode) {
     value=null(Resource)
     packet=new ValuePacket()
-    if source.type()=="Value" and mode=="binary" { value=packet.encode(source) }
+    if collectionType(source.type()) and mode=="binary" { value=packet.encode(source) }
     else if source.type()=="Binary" {
         raw=source.octets()
         if mode=="record" { value=packet.decode(raw) }
         else if mode=="number" { value=new Number("",exactScalar(strictText(raw))) }
+        else if mode=="boolean" {
+            flag=strictText(raw)
+            if flag!="true" and flag!="false" { throw "invalid boolean" }
+            value=new Boolean("",flag=="true")
+        }
         else if mode=="hex" {
             digits=string.encode("0123456789abcdef")
             output=array.fill(2*#raw,0)
@@ -166,6 +172,12 @@ func convertData(reg,actor,oid,mode) {
         if mode=="binary" { value=new Binary("",string.encode(text)) }
     }
     if not value.exists() { throw "invalid conversion" }
+    return value
+}
+func convertData(reg,actor,oid,mode) {
+    source=reg.resolve(actor,oid,1)
+    if not source.exists() { throw "read denied" }
+    value=convertedData(source,mode)
     reg.adopt(value)
     if actor!=reg.root() and not reg.policy(value).transfer(reg.root(),actor) {
         assert(reg.retire(reg.root(),value))
@@ -175,13 +187,13 @@ func convertData(reg,actor,oid,mode) {
 }
 func checkData(reg,admin) {
     for tag in ["Map","Array","Object"] {
-        sample=new Value("",tag)
+        sample=collection(tag,"")
         assert(sample.defineField("0","string","文本"))
         assert(sample.defineField("1","boolean","1"))
         reg.adopt(sample)
         packed=convertData(reg,admin,reg.id(sample),"binary")
         unpacked=convertData(reg,admin,reg.id(packed),"record")
-        assert(unpacked.storedType()==tag and readField(unpacked,"0")=="文本" and readField(unpacked,"1")=="true")
+        assert(unpacked.type()==tag and unpacked.storedType()==tag and readField(unpacked,"0")=="文本" and readField(unpacked,"1")=="true")
         assert(reg.retire(admin,unpacked))
         assert(reg.retire(admin,packed))
         assert(reg.retire(admin,sample))
@@ -216,4 +228,23 @@ func checkData(reg,admin) {
     assert(reg.retire(admin,scalar))
     assert(reg.retire(admin,raw))
     assert(exactScalar("-123456789012345678901234567890/7")== -123456789012345678901234567890/7)
+}
+
+// Read-only, detached metadata view. The registry checks the live actor
+// and target on every access; callers never receive a Policy or pointer.
+func metadataField(reg,actor,oid,field) {
+    info=reg.metadata(actor,oid)
+    if not info.exists() { throw "metadata denied" }
+    if field=="id" { return string(info.oid) }
+    if field=="stableId" { return string(info.stableId) }
+    if field=="name" { return info.label }
+    if field=="type" { return info.kind }
+    if field=="revision" { return string(info.revision) }
+    if field=="access" { return string(info.access) }
+    if field=="persistent" { return string(info.persistent) }
+    if field=="createdAt" { return string(info.createdAt) }
+    if field=="modifiedAt" { return string(info.modifiedAt) }
+    if field=="timeKnown" { return string(info.timeKnown) }
+    if field=="ownerId" and info.access==3 { return string(info.ownerId) }
+    throw "metadata field denied"
 }

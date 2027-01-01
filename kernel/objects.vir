@@ -46,6 +46,7 @@ class Resource {
     private heldText=""
     private heldCount=0
     private heldFields=[""]
+    private heldOctets=[]
     func retainValue() {
         if this.readers==0 {
             this.heldVersion=this.sequence
@@ -53,6 +54,7 @@ class Resource {
             this.heldText=this.text()
             this.heldCount=this.count()
             this.heldFields=this.archivedFields()
+            if this.type()=="Binary" { this.heldOctets=this.octets() }
         }
         this.readers++
     }
@@ -62,6 +64,7 @@ class Resource {
         if this.readers!=0 { return false }
         this.heldText=""
         this.heldFields=[""]
+        this.heldOctets=array.fill(0,0)
         this.epoch.touch()
         return true
     }
@@ -77,6 +80,11 @@ class Resource {
         if this.readers>0 { return this.heldFields }
         return this.archivedFields()
     }
+    func diskOctets() {
+        if this.readers>0 { return this.heldOctets }
+        return this.octets()
+    }
+    public func replaceOctets(bytes) { return false }
     public func octets() { throw "not binary"; return array.fill(0,0) }
     public func storedType() { return this.type() }
     public func archivedFields() { return array.fill(0,"") }

@@ -5,6 +5,7 @@ func strictText(data) {
     high=191
     for (i=0;i<length;i++) {
         b=data[i]
+        if b<0 or b>255 or math.floor(b)!=b { throw "invalid octet" }
         if remaining>0 {
             if b<low or b>high { throw "invalid continuation" }
             remaining--

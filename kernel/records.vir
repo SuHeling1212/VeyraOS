@@ -12,13 +12,26 @@ func messageText(context,limit) {
     for (i=0;i<length;i++) { data[i]=native.messageRead(context,i+1) }
     return strictText(data)
 }
-func returnText(context,text,limit) {
-    data=string.encode(text)
+func returnBytes(context,data,limit) {
     if #data>limit { return 0 }
     for (i=0;i<#data;i++) {
         if native.messageWrite(context,i+1,data[i])!=1 { return 0 }
     }
     return native.messageWrite(context,0,#data)
+}
+func returnText(context,text,limit) { return returnBytes(context,string.encode(text),limit) }
+func recordPath(prefix,relative,nested) {
+    if #relative==0 or (not nested and string.contains(relative,".")) { throw "invalid path" }
+    parts=string.split(relative,".")
+    if #parts==0 or #parts>16 { throw "invalid path" }
+    checked=""
+    for part in parts {
+        if #part==0 or #part>64 { throw "invalid path" }
+        if #checked>0 { checked=checked+"." }
+        checked=checked+part
+    }
+    if relative!=checked { throw "invalid path" }
+    return "Applications."+prefix+"."+relative
 }
 
 // A selection belongs to one thread. The live name must still match it.
@@ -42,6 +55,34 @@ class Selection {
             label=space.recordAt("Applications."+prefix+".",pos,op!=27,op==164)
             if #label==0 { return 0 }
             return returnText(context,label,511)
+        }
+        if op==166 or op==169 {
+            request=messageText(context,511)
+            at=string.indexOf(request,":")
+            if at<=0 { return 0 }
+            kind=string.slice(request,0,at)
+            relative=string.slice(request,at+1,#request)
+            path=recordPath(prefix,relative,true)
+            if space.has(path) { return 0 }
+            parts=string.split(relative,".")
+            item=null(Resource)
+            if op==166 { item=emptyData(kind,parts[#parts-1]) }
+            else {
+                if not this.target.exists() or space.entry(this.key)!=this.target { return 0 }
+                if not registry.policy(this.target).allows(actor,1) { return 0 }
+                item=convertedData(this.target,kind)
+            }
+            if not item.exists() { return 0 }
+            // Release the old view before publishing another durable object.
+            this.close(space)
+            try { this.target=space.publish(path,item) }
+            catch err { registry.retire(registry.root(),item); return 0 }
+            acl=registry.policy(this.target)
+            if not acl.set(registry.root(),actor,2) { this.target=null(Resource); return 0 }
+            this.target.retainValue()
+            this.writable=true
+            this.key=path
+            return this.target.identity()
         }
         nested=op>=160 and op<=163
         if nested {
@@ -68,13 +109,13 @@ class Selection {
             if op==12 or op==80 {
                 if space.has(path) { return 0 }
                 item=null(Resource)
-                if op==80 { item=new Value(name,"Object") }
+                if op==80 { item=new Object(name) }
                 else { item=new String("") }
                 try { this.target=space.publish(path,item) }
                 catch err { registry.retire(registry.root(),item); return 0 }
             } else { this.target=space.entry(path) }
             if not this.target.exists() { return 0 }
-            if this.target.type()!="String" and (op==13 or this.target.type()!="Value") {
+            if not dataType(this.target.type()) or (op==13 and this.target.type()!="String") {
                 this.target=null(Resource)
                 return 0
             }
@@ -93,16 +134,30 @@ class Selection {
         if not this.target.exists() or space.entry(this.key)!=this.target { return 0 }
         rights=registry.policy(this.target)
         if not rights.allows(actor,1) { return 0 }
+        if op==167 {
+            if this.target.type()!="Binary" { return 0 }
+            return returnBytes(context,this.target.octets(),511)
+        }
         if op==74 { return returnText(context,this.target.text(),4095) }
         if op==14 { return returnText(context,this.target.text(),511) }
         if op==17 { return this.target.count()+1 }
         canWrite=this.writable and rights.allows(actor,2)
+        if op==165 { return returnText(context,metadataField(registry,actor,registry.id(this.target),messageText(context,511)),511) }
         if op==84 { return returnText(context,this.target.storedType(),511) }
         if op==85 { return returnText(context,describeField(this.target,native.messageRead(context,0)),511) }
         if op==86 { return returnText(context,readField(this.target,messageText(context,511)),511) }
         if op==88 { return returnText(context,callMethod(this.target,messageText(context,511),canWrite),511) }
         if op==89 { return returnText(context,describeMethod(native.messageRead(context,0)),511) }
         if not canWrite { return 0 }
+        if op==168 {
+            if this.target.type()!="Binary" { return 0 }
+            length=native.messageRead(context,0)
+            if length>511 { return 0 }
+            bytes=array.fill(length,0)
+            for (i=0;i<length;i++) { bytes[i]=native.messageRead(context,i+1) }
+            if this.target.replaceOctets(bytes) { return 1 }
+            return 0
+        }
         if op==91 { return addField(this.target,messageText(context,511)) }
         if op==87 { return writeField(this.target,messageText(context,511)) }
         if op==75 { this.target.edit(messageText(context,4095)); return 1 }

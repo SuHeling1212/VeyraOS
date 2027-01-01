@@ -19,22 +19,26 @@ func fieldInteger(value) {
     bytes=string.encode(value)
     if #bytes==0 { throw "missing integer" }
     start=0
-    if bytes[0]==45 { start=1 }
+    if bytes[0]==45 or bytes[0]==43 { start=1 }
     if start==#bytes { throw "missing digits" }
     result=0
     for (i=start;i<#bytes;i++) {
         if bytes[i]<48 or bytes[i]>57 { throw "invalid digit" }
         result=result*10+(bytes[i]-48)
     }
-    if start==1 { return 0-result }
+    if bytes[0]==45 { return 0-result }
     return result
 }
 func exactScalar(text) {
     slash=string.indexOf(text,"/")
-    if slash<0 { return fieldInteger(text) }
+    if slash<0 {
+        // Use the precise number parser for decimal text, not binary floats.
+        if string.contains(text,".") { return number(text) }
+        return fieldInteger(text)
+    }
     top=fieldInteger(string.slice(text,0,slash))
     bottom=fieldInteger(string.slice(text,slash+1,#text))
-    if bottom==0 { throw "zero denominator" }
+    if bottom<=0 { throw "invalid denominator" }
     return top/bottom
 }
 class Data extends Resource {
@@ -44,12 +48,18 @@ class Binary extends Data {
     private raw=[]
     init(name,bytes) {
         super(name)
-        this.raw=array.fill(#bytes,0)
+        if not this.replaceOctets(bytes) { throw "binary too long" }
+    }
+    public func replaceOctets(bytes) {
+        if #bytes>65535 { return false }
+        data=array.fill(#bytes,0)
         for (i=0;i<#bytes;i++) {
             b=bytes[i]
             if b<0 or b>255 or math.floor(b)!=b { throw "invalid octet" }
-            this.raw[i]=b
+            data[i]=b
         }
+        if this.raw!=data { this.raw=data; this.changed() }
+        return true
     }
     public func octets() {
         copy=array.fill(#this.raw,0)
@@ -61,6 +71,12 @@ class Number extends Data {
     private scalar=0
     init(name,n) { super(name); this.scalar=n }
     public func archivedFields() { return ["value","number",string(this.scalar)] }
+    public func replaceField(index,value) {
+        if index!=0 { return false }
+        next=exactScalar(value)
+        if next!=this.scalar { this.scalar=next; this.changed() }
+        return true
+    }
 }
 class Boolean extends Data {
     private flag=false
@@ -68,6 +84,12 @@ class Boolean extends Data {
     public func archivedFields() {
         if this.flag { return ["value","boolean","1"] }
         return ["value","boolean","0"]
+    }
+    public func replaceField(index,value) {
+        if index!=0 or (value!="0" and value!="1") { return false }
+        next=value=="1"
+        if next!=this.flag { this.flag=next; this.changed() }
+        return true
     }
 }
 class Value extends Data {
@@ -101,6 +123,31 @@ class Value extends Data {
         return true
     }
 }
+// Real public data classes. Value remains the legacy field container and
+// superclass so old graph tags and existing source programs stay readable.
+class Array extends Value { init(name) { super(name,"Array") } }
+class Map extends Value { init(name) { super(name,"Map") } }
+class Object extends Value { init(name) { super(name,"Object") } }
+func collection(kind,name) {
+    result=null(Value)
+    if kind=="Array" { result=new Array(name) }
+    else if kind=="Map" { result=new Map(name) }
+    else if kind=="Object" { result=new Object(name) }
+    else { throw "unknown collection" }
+    return result
+}
+func collectionType(kind) { return kind=="Value" or kind=="Array" or kind=="Map" or kind=="Object" }
+func dataType(kind) { return collectionType(kind) or kind=="String" or kind=="Number" or kind=="Boolean" or kind=="Binary" }
+func emptyData(kind,name) {
+    result=null(Resource)
+    if kind=="String" { result=new String("") }
+    else if kind=="Number" { result=new Number(name,0) }
+    else if kind=="Boolean" { result=new Boolean(name,false) }
+    else if kind=="Binary" { result=new Binary(name,array.fill(0,0)) }
+    else if kind=="Array" or kind=="Map" or kind=="Object" { result=collection(kind,name) }
+    else { throw "unknown data type" }
+    return result
+}
 class String extends Value {
     init(text) {
         super("","String")
@@ -108,7 +155,7 @@ class String extends Value {
     }
 }
 func graphType(kind) {
-    return kind=="Number" or kind=="Boolean" or kind=="Binary" or kind=="ArchivedRecord" or kind=="Value" or kind=="String" or kind=="Resource"
+    return dataType(kind) or kind=="ArchivedRecord" or kind=="Resource"
 }
 func instantiate(kind,name,input) {
     // K19 tags are accepted only at the disk boundary.
@@ -138,7 +185,7 @@ func instantiate(kind,name,input) {
         obj=new String("")
         obj.bindLabel(name)
     }
-    else if kind=="Object" or kind=="Map" or kind=="Array" { obj=new Value(name,kind) }
+    else if kind=="Object" or kind=="Map" or kind=="Array" { obj=collection(kind,name) }
     else { throw "unknown graph class" }
     n=number(input.get())
     if n<0 or n>64 or math.floor(n)!=n { throw "invalid field count" }
@@ -151,7 +198,7 @@ func instantiate(kind,name,input) {
     return obj
 }
 func writeFields(out,obj) {
-    if obj.type()=="Binary" { out.putBytes(obj.octets()); return }
+    if obj.type()=="Binary" { out.putBytes(obj.diskOctets()); return }
     fields=obj.diskFields()
     out.put(string(#fields/3))
     for part in fields { out.put(part) }

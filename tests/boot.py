@@ -1,4 +1,4 @@
-import subprocess, signal
+import subprocess, signal, os
 from pathlib import Path
 
 def timeout(*_):
@@ -27,6 +27,10 @@ with subprocess.Popen(["./run.sh"],stdin=subprocess.PIPE,stdout=subprocess.PIPE)
         signal.alarm(0)
     finally:
         vm.terminate()
+
+# The root replica test exercises boot and UART only; normal CI still runs the full device path.
+if os.environ.get("VEYRA_BOOT_SERIAL_ONLY")=="1":
+    raise SystemExit(0)
 
 # Exercise actual input queues and scanout through an isolated QEMU monitor.
 import tempfile, socket, json, os

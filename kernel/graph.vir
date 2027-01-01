@@ -216,7 +216,7 @@ class Graph {
         for path in this.roots {
             if string.indexOf(path,prefix)==0 {
                 item=this.entry(path)
-                if item.exists() and (item.type()=="String" or (includeObjects and item.type()=="Value")) {
+                if item.exists() and (item.type()=="String" or (includeObjects and dataType(item.type()))) {
                     relative=string.slice(path,#prefix,#path)
                     if not nested and string.contains(relative,".") { continue }
                     if index==0 { return relative }
@@ -230,7 +230,7 @@ class Graph {
     func publish(name,obj) {
         this.validatePath(name)
         if obj==this.registry.root() { throw "cannot publish system root" }
-        if obj.type()=="String" and obj.identity()==0 and obj.name()=="" {
+        if dataType(obj.type()) and obj.identity()==0 and obj.name()=="" {
             parts=string.split(name,".")
             obj.bindLabel(parts[#parts-1])
         }
@@ -250,7 +250,7 @@ class Graph {
         return true
     }
     func removeRecord(path,target) {
-        if (target.type()!="Value" and target.type()!="String") or this.entry(path)!=target { return false }
+        if not dataType(target.type()) or this.entry(path)!=target { return false }
         oldSlot=this.roots[path]
         if not this.unlink(path) { return false }
         try { this.checkpoint() } catch failure {

@@ -31,7 +31,7 @@ classes = sorted(pair for src in Path('kernel').glob('*.vir')
 manifest = ','.join(name + (':' + base if base else '') for name, base in classes).encode()
 with tempfile.TemporaryDirectory() as folder:
     disk = Path(folder) / 'root.raw'
-    env = dict(os.environ, VEYRA_DISK=str(disk))
+    env = dict(os.environ, VEYRA_DISK=str(disk), VEYRA_BOOT_SERIAL_ONLY='1')
     run_boot()
     clean = disk.read_bytes()
     first = clean[8192:12288]
@@ -39,6 +39,18 @@ with tempfile.TemporaryDirectory() as folder:
                            Path("kernel/objects.vir").read_bytes(), re.S)[0]
     assert definition in first
     assert first == clean[12288:16384] and manifest in first
+    run_boot()
+    assert disk.read_bytes() == clean
+    old_manifest = re.search(rb'func integrationTypes\(\) \{\s*return "([^"]+)"', Path('kernel/bootstrap.vir').read_bytes())[1]
+    pos=first.index(manifest)
+    end,=struct.unpack_from('<I',first,8)
+    payload=first[16:pos-2]+struct.pack('<H',len(old_manifest))+old_manifest+first[pos+len(manifest):end]
+    historical=bytearray(4096)
+    historical[:16]=first[:16]
+    historical[16:16+len(payload)]=payload
+    struct.pack_into('<I',historical,8,16+len(payload))
+    struct.pack_into('<I',historical,12,zlib.crc32(historical[:12]+payload))
+    disk.write_bytes(clean[:8192]+historical+first+clean[16384:])
     run_boot()
     assert disk.read_bytes() == clean
     for bank in [2, 3]:
