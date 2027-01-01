@@ -1,0 +1,31 @@
+// Single producer process and its parent. EL1 serializes all queue operations.
+class TerminalChannel {
+    private bytes=[]
+    private head=0
+    private size=0
+    init() { this.bytes=array.fill(4096,0) }
+    func ready() { return this.size>0 }
+    func send(b) {
+        if this.size==4096 { return false }
+        this.bytes[(this.head+this.size)%4096]=b
+        this.size++
+        return true
+    }
+    func write(data) {
+        if #data>4096-this.size { return 0 }
+        for b in data { assert(this.send(b)) }
+        return 1
+    }
+    func drain(context) {
+        n=this.size
+        if n>511 { n=511 }
+        if n==0 { return 0 }
+        for (i=0;i<n;i++) {
+            if native.messageWrite(context,i+1,this.bytes[(this.head+i)%4096])!=1 { return 0 }
+        }
+        if native.messageWrite(context,0,n)!=1 { return 0 }
+        this.head=(this.head+n)%4096
+        this.size-=n
+        return n
+    }
+}
