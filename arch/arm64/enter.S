@@ -196,6 +196,10 @@ virel_i64_2_resume:
     mov x0,#0
     b .Lterminal
 .Lfault:
+    mrs x2,esr_el1
+    str x2,[x30,#880]
+    mrs x2,far_el1
+    str x2,[x30,#888]
     mov x0,#3
 .Lterminal:
     mov x2,#1

@@ -503,7 +503,7 @@ class Jobs {
         else if op>=19 and op<=23 and t.job.frameReady() { t.answer(devices.frame(t.job,t.job.context,op)) }
         else if op>=66 and op<=73 { t.answer(native.heapBlocks(t.context,op)) }
         else if op>=30 and op<=63 { t.answer(native.resizeRegion(t.job.context,op)) }
-        else if (op==64 or op==65) and t.job.stagingReady() { t.answer(native.regionPage(t.job.context,op)) }
+        else if (op==64 or op==65 or op==235 or op==236) and t.job.stagingReady() { t.answer(native.regionPage(t.job.context,op)) }
         else if op>=100 and op<110 { this.launchChild(t,op-100,registry,screen,false) }
         else if op>=110 and op<120 { this.waitChild(t,op-110) }
         else if op>=120 and op<130 { this.launchChild(t,op-120,registry,screen,true) }
@@ -527,6 +527,7 @@ class Jobs {
             if instance.exists() { t.answer(registry.id(instance)) }
             else { t.answer(0) }
         }
+        else if op>=200 and op<=234 { t.answer(native.sparseRegion(t.job.context,op)) }
         else if op>=65536 { this.join(t,op-65536) }
         else if op>=1000 and op<=61000 {
             t.wake=native.clockMillis()+op-1000
@@ -552,6 +553,7 @@ class Jobs {
             }
             if devices.write(console,j,byte) { return }
         }
+        if event==3 and native.pageFault(t.context)==1 { return }
         if event==7 { this.spawn(t,true); return }
         if event==6 {
             try { this.syscall(t,registry,screen,space,devices); return }

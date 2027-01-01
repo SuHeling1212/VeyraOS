@@ -123,6 +123,7 @@ U virel_u64_1_workerCreate(U leader) {
     WORD(SLOT(s))=WORD(SLOT(root));
     WORD(SLOT(s)+72)=WORD(SLOT(root)+72);
     for(U n=0;n<32;n++) REGION(s,n)=REGION(root,n);
+    for(U n=0;n<32;n++) SPARSE(s,n)=SPARSE(root,n);
     WORD(CONTEXT(s)+872)=root;
     invalidate();
     return handle;
@@ -240,11 +241,22 @@ U virel_u64_3_messageWrite(U handle,U index,U value) {
 // Sample the index once. A staged value is never used as a physical address.
 U virel_u64_2_regionPage(U handle,U op) {
     U s=taskSlot(handle),control=messagePage(handle,1),buffer=messagePage(handle,2);
-    if(!s||!control||!buffer||(op!=64&&op!=65)) return 0;
+    if(!s||!control||!buffer||WORD(CONTEXT(s)+872)) return 0;
     U n=WORD(control);
-    if(n>=32*512 || !REGION(s,n/512)) return 0;
-    U addr=(REGION(s,n/512)&0x0000ffffffe00000UL)+(n%512)*4096;
-    U dst=op==64?buffer:addr,src=op==64?addr:buffer;
+    if(n>=32*512) return 0;
+    U descriptor;
+    if(op==235 || op==236) {
+        if(n/512>=RESERVED_BLOCKS(s)) return 0;
+        if(op==235 && !SPARSE(s,n/512)) { clearWords(buffer,4096); return 1; }
+        if(!commitSparse(s,n/512)) return 0;
+        descriptor=SPARSE(s,n/512);
+    } else if(op==64 || op==65) {
+        descriptor=REGION(s,n/512);
+        if(!descriptor) return 0;
+    } else return 0;
+    U addr=(descriptor&0x0000ffffffe00000UL)+(n%512)*4096;
+    U read=op==64||op==235;
+    U dst=read?buffer:addr,src=read?addr:buffer;
     for(U off=0;off<4096;off+=8) WORD(dst+off)=WORD(src+off);
     return 1;
 }
