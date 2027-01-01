@@ -14,6 +14,8 @@ io.println(heapAfter)
 
 assert(native.kernelReserveSelfTest()==1)
 io.println("EL1 emergency pool exhausted and recovered")
+assert(native.kernelEnsureSelfTest()==1)
+io.println("EL1 overlapping commit rollback verified")
 // A genuine physical OOM: this array cannot fit in 320 MiB but is within
 // the virtual heap limit. The error must be catchable without allocation.
 oomCaught=false
@@ -34,3 +36,52 @@ assert(freshAfterOOM[0]==23 and freshAfterOOM[262143]==23)
 assert(savedError=="kernel heap exhausted")
 assert(native.kernelReserveFree()==reserveBeforeOOM)
 io.println("EL1 allocation exception recovered")
+
+// A new live tail prevents this middle allocation from being trimmed as a
+// suffix. Verify the number of genuinely missing pages within the still
+// committed virtual extent, not merely a reduction in total memory.
+holeSides=kernelHeapInteriorProbe()
+priorHoles=native.kernelHeapHoles()
+try {
+    failInterior=array.fill(50331648,71)
+    assert(failInterior[0]==71)
+} catch allocationError { assert(allocationError=="kernel heap exhausted") }
+interiorHoles=native.kernelHeapHoles()
+assert(interiorHoles>priorHoles+3000)
+assert(holeSides[0][0]==17 and holeSides[0][32767]==17)
+assert(holeSides[1][0]==53 and holeSides[1][32767]==53)
+// With the ordinary pool fully held, a 12 MiB allocation cannot be
+// satisfied by the 4 MiB emergency margin. A failed recommit must not lose
+// the free-list entry, ruin its split header, or touch either live neighbor.
+expectedHoleError="kernel heap exhausted"
+hold=native.kernelHoldNormal()
+assert(hold>0)
+recommitRefused=false
+try {
+    refusedReuse=array.fill(1572864,73)
+    assert(refusedReuse[0]==73)
+} catch failure {
+    assert(failure==expectedHoleError)
+    recommitRefused=true
+}
+assert(native.kernelReleaseNormal()==hold)
+assert(recommitRefused)
+assert(holeSides[0][0]==17 and holeSides[1][32767]==53)
+assert(heapAfterBuffer[0]==19 and freshAfterOOM[262143]==23)
+assert(native.kernelReserveFree()==reserveBeforeOOM)
+io.println("EL1 failed interior recommit rolled back")
+interiorHoles=native.kernelHeapHoles()
+reusedFirst=array.fill(1048576,29)
+afterFirst=native.kernelHeapHoles()
+assert(afterFirst+1500<interiorHoles)
+reusedSecond=array.fill(917504,31)
+afterSecond=native.kernelHeapHoles()
+assert(afterSecond+1500<afterFirst)
+assert(reusedFirst[0]==29 and reusedFirst[524288]==29 and reusedFirst[1048575]==29)
+assert(reusedSecond[0]==31 and reusedSecond[458752]==31 and reusedSecond[917503]==31)
+assert(holeSides[0][32767]==17 and holeSides[1][32767]==53)
+io.println("EL1 interior heap pages reclaimed and recommitted")
+io.println(priorHoles)
+io.println(interiorHoles)
+io.println(afterFirst)
+io.println(afterSecond)

@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: SuHeling1212/Virel
-          ref: b9346fcca360d91c2ca417d5ea4deffe986399ea
+          ref: 976444a3b8c919f027a55bf5fde24ce03003cc2f
           path: compiler
       - uses: actions/setup-java@v4
         with:

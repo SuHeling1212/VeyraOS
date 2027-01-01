@@ -22,8 +22,16 @@ with tempfile.TemporaryDirectory() as tmp:
                 print('physical pages before/peak/after EL1 GC:',before,peak,after,flush=True)
                 assert vm.stdout.readline().strip()==b'EL1 emergency pool exhausted and recovered'
                 print('EL1 emergency pool exhausted and recovered',flush=True)
+                assert vm.stdout.readline().strip()==b'EL1 overlapping commit rollback verified'
+                print('EL1 overlapping commit rollback verified',flush=True)
                 assert vm.stdout.readline().strip()==b'EL1 allocation exception recovered'
                 print('EL1 allocation exception recovered',flush=True)
+                assert vm.stdout.readline().strip()==b'EL1 failed interior recommit rolled back'
+                print('EL1 failed interior recommit rolled back',flush=True)
+                assert vm.stdout.readline().strip()==b'EL1 interior heap pages reclaimed and recommitted'
+                prior,interior,first,second=(int(vm.stdout.readline()) for _ in range(4))
+                assert interior>prior+3000 and first+1500<interior and second+1500<first
+                print('interior missing pages before/after GC/first reuse/second reuse:',prior,interior,first,second,flush=True)
             finally:
                 signal.alarm(0)
                 vm.terminate()

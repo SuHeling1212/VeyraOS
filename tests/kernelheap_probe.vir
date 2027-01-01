@@ -5,3 +5,13 @@ func kernelHeapLargeProbe() {
     assert(large[0]==37 and large[3145727]==37)
     return native.poolUsed()
 }
+
+// Keep the two sides live through a returned container but leave the large
+// middle array unreferenced after the function returns.
+func kernelHeapInteriorProbe() {
+    left=array.fill(32768,17)
+    middle=array.fill(2097152,41)
+    right=array.fill(32768,53)
+    assert(middle[0]==41 and middle[2097151]==41)
+    return [left,right]
+}

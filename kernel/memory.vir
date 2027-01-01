@@ -8,7 +8,8 @@ class Memory extends System {
         capacity=native.poolCapacity()
         kernelPages=native.kernelHeapPages()
         reserveFree=native.kernelReserveFree()
-        return ["usedPages","number",string(used),"capacityPages","number",string(capacity),"freePages","number",string(capacity-used),"kernelHeapPages","number",string(kernelPages),"kernelReserveFreePages","number",string(reserveFree),"userAllocatableFreePages","number",string(capacity-used-reserveFree),"nonKernelHeapPages","number",string(used-kernelPages)]
+        holes=native.kernelHeapHoles()
+        return ["usedPages","number",string(used),"capacityPages","number",string(capacity),"freePages","number",string(capacity-used),"kernelHeapPages","number",string(kernelPages),"kernelHeapHolePages","number",string(holes),"kernelReserveFreePages","number",string(reserveFree),"userAllocatableFreePages","number",string(capacity-used-reserveFree),"nonKernelHeapPages","number",string(used-kernelPages)]
     }
 }
 class Frame extends Memory {

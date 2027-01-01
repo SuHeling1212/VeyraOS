@@ -16,6 +16,58 @@ static U kernelLeafCell(U addr) {
     if(!table) return 0;
     return PHYS(table)+8*((addr>>12)&511);
 }
+// A temporarily prepared leaf is invalid to the MMU. Bit 55 is software
+// state, outside the physical address mask. Only the pages added by the
+// current ensure operation carry this marker.
+#define KERNEL_NEW_LEAF (1UL<<55)
+static void kernelReleaseEmptyTables(U begin,U end) {
+    for(U a=begin&~(BLOCK-1);a<end;a+=BLOCK) {
+        U cell=kernelDirectoryCell(a),table=WORD(cell);
+        if(!table) continue;
+        U n=0;
+        while(n<512 && !LEAF(table,n)) n++;
+        if(n==512) { WORD(cell)=0; invalidate(); dropPage(PHYS(table)); }
+    }
+}
+static void kernelRollbackEnsure(U begin,U end) {
+    for(U a=begin;a<end;a+=4096) {
+        U cell=kernelLeafCell(a);
+        if(cell && (WORD(cell)&KERNEL_NEW_LEAF)) {
+            dropPage(PHYS(WORD(cell)));
+            WORD(cell)=0;
+        }
+    }
+    kernelReleaseEmptyTables(begin,end);
+}
+// Fill holes without changing existing mappings or their data, including on
+// physical OOM. No temporary leaf becomes valid until every page is acquired.
+static int kernelEnsureRange(U begin,U end,int emergency) {
+    if(!kernelSpan(begin,end)) return 0;
+    U added=0;
+    for(U a=begin;a<end;a+=4096) {
+        U dir=kernelDirectoryCell(a);
+        if(!WORD(dir)) {
+            U table=takeKernelPage(emergency);
+            if(!table) { kernelRollbackEnsure(begin,a); return 0; }
+            WORD(dir)=table|3;
+        }
+        U cell=kernelLeafCell(a);
+        if(WORD(cell)&1) continue;
+        if(WORD(cell)) { kernelRollbackEnsure(begin,a); return 0; }
+        U p=takeKernelPage(emergency);
+        if(!p) { kernelRollbackEnsure(begin,a+4096); return 0; }
+        WORD(cell)=p|KERNEL_NEW_LEAF;
+        added=1;
+    }
+    if(added) {
+        for(U a=begin;a<end;a+=4096) {
+            U cell=kernelLeafCell(a);
+            if(WORD(cell)&KERNEL_NEW_LEAF) WORD(cell)=PHYS(WORD(cell))|KERNEL_PAGE_PTE;
+        }
+        invalidate();
+    }
+    return 1;
+}
 // A range can contain holes. Invalidate live mappings before reclaiming pages.
 static void kernelDiscardRange(U begin,U end) {
     U changed=0;
@@ -29,13 +81,7 @@ static void kernelDiscardRange(U begin,U end) {
         if(cell && WORD(cell)) { dropPage(PHYS(WORD(cell))); WORD(cell)=0; }
     }
     // Return empty level-3 tables as well, even on failed partial commits.
-    for(U a=begin&~(BLOCK-1);a<end;a+=BLOCK) {
-        U cell=kernelDirectoryCell(a),table=WORD(cell);
-        if(!table) continue;
-        U n=0;
-        while(n<512 && !LEAF(table,n)) n++;
-        if(n==512) { WORD(cell)=0; invalidate(); dropPage(PHYS(table)); }
-    }
+    kernelReleaseEmptyTables(begin,end);
 }
 static U kernelCommit(U begin,U end,int emergency) {
     if(!kernelSpan(begin,end)) return 0;
@@ -73,6 +119,21 @@ U virel_u64_2_kernelHeapDiscard(U begin,U end) {
 #define KERNEL_HEAP_CONTROL 0x43080000UL
 #define KERNEL_MARK_BASE (KERNEL_META_BASE+0x02000000UL)
 static U alignPage(U n) { return (n+4095)&~4095UL; }
+// Free-list callers pass byte ranges. Recommit the pages intersecting the
+// allocation and its optional new split header; discard only full free pages.
+U virel_u64_2_kernelHeapEnsure(U begin,U end) {
+    if(begin<KERNEL_HEAP_BASE||begin>=end||end>WORD(KERNEL_HEAP_CONTROL+8)||end>KERNEL_VA_END) return 0;
+    U a=begin&~4095UL,b=alignPage(end);
+    if(kernelEnsureRange(a,b,0)) return 1;
+    return kernelEnsureRange(a,b,1);
+}
+U virel_u64_2_kernelHeapHole(U begin,U end) {
+    if(begin<KERNEL_HEAP_BASE||begin>end||end>WORD(KERNEL_HEAP_CONTROL+8)||end>KERNEL_VA_END) return 0;
+    U a=alignPage(begin),b=end&~4095UL;
+    if(a<b) kernelDiscardRange(a,b);
+    return 1;
+}
+
 static U bitmapLimit(U heapLimit) {
     U bytes=heapLimit-KERNEL_HEAP_BASE;
     return KERNEL_META_BASE+alignPage((bytes+63)/64);
@@ -123,4 +184,16 @@ U virel_u64_0_kernelHeapPages(void) {
         }
     }
     return total;
+}
+
+// Already committed virtual extent minus mapped physical heap data pages.
+// The arena's unused tail backing is mapped, so this counts interior holes.
+U virel_u64_0_kernelHeapHoles(void) {
+    U end=WORD(KERNEL_HEAP_CONTROL+8),holes=0;
+    if(end<KERNEL_HEAP_BASE||end>KERNEL_VA_END) return 0;
+    for(U a=KERNEL_HEAP_BASE;a<end;a+=4096) {
+        U cell=kernelLeafCell(a);
+        if(!cell||!(WORD(cell)&1)) holes++;
+    }
+    return holes;
 }
