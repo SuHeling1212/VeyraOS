@@ -276,6 +276,7 @@ for session in sessions {
 }
 currentSession=sessions[0]
 editing=false
+keyboardEditing=false
 assert(tree.lookup(root,".")==root)
 assert(tree.lookup(root,".devices.serial")==screen)
 assert(tree.relative(root,hardware,"serial")==screen)
@@ -305,12 +306,16 @@ extra=0
 discardPaste=false
 while true {
     byte=devices.read(console,root)
-    if byte<0 and editing { byte=peripherals.keyByte(registry,root) }
+    // A serial command owns its input stream. Only an explicit keyboard
+    // session consumes raw keyboard events; otherwise leave them queued
+    // for device readers, even between individual UART bytes.
+    if byte<0 and editing and keyboardEditing { byte=peripherals.keyByte(registry,root) }
     if byte>=0 {
         if editing {
-            if byte==3 { editing=false }
+            if byte==3 { editing=false; keyboardEditing=false }
             if currentSession.input(byte) {
                 editing=false
+                keyboardEditing=false
                 try {
                     currentSession.command(root,registry,tree,jobs,screen,storageReady,peripherals)
                     if currentSession.active.exists() {
@@ -357,8 +362,10 @@ while true {
             recipient=null(Process)
         } else if pending {
             pending=false
-            if command==0 and (byte==58 or byte==59) {
-                currentSession=sessions[byte-58]
+            if command==0 and (byte==58 or byte==59 or byte==91 or byte==93) {
+                keyboardEditing=byte==91 or byte==93
+                if byte==58 or byte==91 { currentSession=sessions[0] }
+                else { currentSession=sessions[1] }
                 editing=true
             } else if command==33 {
                 if byte==114 or byte==111 or byte==115 { powerControl(byte,Persistent,storageReady) }

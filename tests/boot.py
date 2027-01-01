@@ -33,7 +33,7 @@ if os.environ.get("VEYRA_BOOT_SERIAL_ONLY")=="1":
     raise SystemExit(0)
 
 # Exercise actual input queues and scanout through an isolated QEMU monitor.
-import tempfile, socket, json, os
+import tempfile, socket, json, os, time
 with tempfile.TemporaryDirectory() as tmp:
     sock=tmp+'/qmp'
     env=dict(os.environ,VEYRA_DEVICES='1',VEYRA_QMP=sock,VEYRA_DISK=tmp+'/objects')
@@ -42,8 +42,14 @@ with tempfile.TemporaryDirectory() as tmp:
             signal.alarm(45)
             for line in vm.stdout:
                 if b'K15 recovery' in line: break
-            def query(cmd,session=b':'):
-                vm.stdin.write(b'\x1d'+session+cmd.encode()+b'\n')
+            def query(cmd,session=b':',fragmented=False):
+                vm.stdin.write(b'\x1d'+session)
+                if fragmented:
+                    # Leave an intentional UART gap while a raw keyboard
+                    # event is queued; serial editing must never consume it.
+                    vm.stdin.flush()
+                    time.sleep(0.05)
+                vm.stdin.write(cmd.encode()+b'\n')
                 vm.stdin.flush()
                 reply=vm.stdout.readline().strip()
                 print(cmd,reply,flush=True)
@@ -79,9 +85,9 @@ with tempfile.TemporaryDirectory() as tmp:
                 qmp('input-send-event',events=[
                     dict(type='key',data=dict(down=True,key=dict(type='qcode',data='a'))),
                     dict(type='rel',data=dict(axis='x',value=7))])
-                assert int(query('keyboard'))==(1<<48)+(30<<32)+1
+                assert int(query('keyboard',fragmented=True))==(1<<48)+(30<<32)+1
                 assert int(query('mouse'))==(2<<48)+7
-                vm.stdin.write(b'\x1d:=')  # finish the line through VirtIO
+                vm.stdin.write(b'\x1d[=')  # explicitly select keyboard editing; finish through VirtIO
                 vm.stdin.flush()
                 for key in ['4','2','ret']:
                     qmp('input-send-event',events=[
