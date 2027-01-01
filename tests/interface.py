@@ -45,3 +45,40 @@ assert(CPU.invoke(26)==1)
                 signal.alarm(0)
                 vm.terminate()
     print("foreground, three-region frame, child terminal, preemption and restart OK")
+
+    # Bind a name to the exact installation. Reusing the same name or
+    # executing with the wrong installation must not start a job.
+    import struct
+    src.write_text('io.println(6*7)')
+    sp.run([os.environ.get('VIRELC','../repo/virelc'),'--target','arm64-el0',src,'-o',app],check=True)
+    sp.run(['python3','tools/install.py',disk,'3',app],check=True)
+    with disk.open('rb') as image:
+        image.seek(4096*(128+3*513)+16)
+        installation=struct.unpack('<Q',image.read(8))[0]
+    with sp.Popen(['./run.sh'],env=dict(os.environ,VEYRA_DISK=str(disk)),
+                  stdin=sp.PIPE,stdout=sp.PIPE) as vm:
+        try:
+            signal.alarm(45)
+            for line in vm.stdout:
+                if b'K15 recovery' in line: break
+            def command(line):
+                vm.stdin.write(b'\x1d:'+line.encode()+b'\n')
+                vm.stdin.flush()
+                reply=vm.stdout.readline().strip()
+                print(line,reply,flush=True)
+                return reply
+            assert int(command(f'install demo 3 {installation}'))>0
+            assert command(f'install demo 3 {installation}')==b'0'
+            assert int(command(f'install stale 3 {installation+1}'))>0
+            assert command('run stale')==b'launch failed'
+            ids=set()
+            for turn in range(2):
+                ids.add(int(command('run demo')))
+                assert vm.stdout.readline().strip()==b'42'
+                assert vm.stdout.readline().strip()==b'app exited'
+                assert command('status')==b'1'
+            assert len(ids)==2
+            print("named launch, stale image rejection, result and process IDs OK")
+        finally:
+            signal.alarm(0)
+            vm.terminate()

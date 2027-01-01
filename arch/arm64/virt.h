@@ -235,10 +235,50 @@ U virel_u64_0_clockMillis(void) {
     __asm__ volatile("isb; mrs %0,cntvct_el0; mrs %1,cntfrq_el0":"=r"(now),"=r"(hz));
     return now/hz*1000+(now%hz)*1000/hz;
 }
+// Intrusive per-CPU run lists. Nodes live in the private context page,
+// after stack allocator state and before FRAME_KEY. CPU0 publishes an
+// immutable list with release semantics. Only the consuming CPU writes
+// results. No context is released before acquire-completion of every list.
+#define RUN_LINK(s) WORD(CONTEXT(s)+1088)
+#define RUN_TICKS(s) WORD(CONTEXT(s)+1096)
+#define RUN_RESULT(s) WORD(CONTEXT(s)+1104)
+#define RUN_OWNER(s) WORD(CONTEXT(s)+1112)
+U virel_u64_3_queueCore(U i,U handle,U ticks) {
+    if(i<1 || i>3 || coreState(i)!=1 || !ticks || ticks>=0x80000000UL) return 0;
+    U s=taskSlot(handle);
+    if(!s || RUN_OWNER(s)) return 0;
+    RUN_LINK(s)=0;
+    RUN_TICKS(s)=ticks;
+    RUN_RESULT(s)=~0UL;
+    RUN_OWNER(s)=i;
+    U tail=WORD(CORE(i)+24);
+    if(tail && WORD(CORE(i)+48)) RUN_LINK(tail)=s;
+    else WORD(CORE(i)+16)=s;
+    WORD(CORE(i)+24)=s;
+    WORD(CORE(i)+48)=1;
+    return 1;
+}
+U virel_u64_1_startQueue(U i) {
+    if(i<1 || i>3 || coreState(i)!=1 || !WORD(CORE(i)+48)) return 0;
+    WORD(CORE(i)+48)=0;
+    __asm__ volatile("stlr %0,[%1]; dsb ish; sev"::"r"(4UL),"r"(CORE(i)):"memory");
+    return 1;
+}
+U virel_u64_1_joinQueue(U i) {
+    if(i<1 || i>3) return 0;
+    while(coreState(i)==4) __asm__ volatile("wfe":::"memory");
+    return coreState(i)==1;
+}
+U virel_i64_1_queueResult(U handle) {
+    U s=taskSlot(handle);
+    if(!s || !RUN_OWNER(s) || coreState(RUN_OWNER(s))!=1) return -1;
+    RUN_OWNER(s)=0;
+    return RUN_RESULT(s);
+}
 // CPU0 issues each handle at most once per batch. State 3 owns the
 // selected context until the issuing CPU observes state 1 again.
 U virel_u64_3_dispatchCore(U i,U task,U ticks) {
-    if(!i||i>3||coreState(i)!=1||!taskSlot(task)) return 0;
+    if(!i||i>3||coreState(i)!=1||WORD(CORE(i)+48)||!taskSlot(task)) return 0;
     WORD(CORE(i)+16)=task;
     WORD(CORE(i)+24)=ticks;
     __asm__ volatile("stlr %0,[%1]; dsb ish; sev"::"r"(3UL),"r"(CORE(i)):"memory");

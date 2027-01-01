@@ -1,3 +1,4 @@
+import "session.vir"
 import "bootstrap.vir"
 import "inspection.vir"
 import "board.vir"
@@ -41,6 +42,7 @@ if bootDisk {
     try { bootstrap.read() } catch problem { bootError=problem }
 }
 registry=new Registry()
+if detected and board.clock { registry.enableClock() }
 root=registry.root()
 if bootError=="" { bootstrap.restore(root) }
 serial=new Serial()
@@ -73,6 +75,31 @@ assert(not registry.policy(root).transfer(root,bob))
 assert(not out.allows(new Root(),3))
 assert(out.transfer(bob,root))
 assert(not registry.retire(alice,screen))
+func checkResourceInfo(reg,admin,first,second) {
+    matches=reg.namedIds(admin,"client")
+    assert(#matches==2 and matches[0]!=matches[1])
+    oid=reg.id(first)
+    assert(not reg.metadata(second,oid).exists())
+    hidden=reg.namedIds(second,"client")
+    assert(#hidden==0)
+    before=reg.metadata(admin,oid)
+    assert(before.ownerId==reg.id(admin) and before.access==3)
+    assert(before.timeKnown==(before.createdAt>=0 and before.modifiedAt>=0))
+    first.retainValue()
+    assert(first.releaseValue())
+    assert(reg.metadata(admin,oid).revision==before.revision)
+    assert(reg.policy(first).set(admin,second,1))
+    visible=reg.metadata(second,oid)
+    assert(visible.access==1 and visible.ownerId==0)
+    assert(visible.revision==before.revision+1)
+    ids=reg.namedIds(second,"client")
+    assert(#ids==1 and ids[0]==oid)
+    assert(reg.policy(first).set(admin,second,1))
+    assert(reg.metadata(second,oid).revision==visible.revision)
+    assert(reg.policy(first).set(admin,second,0))
+    assert(not reg.metadata(second,oid).exists())
+}
+checkResourceInfo(registry,root,alice,bob)
 io.println("K4 object grants")
 assert(native.waitIRQ(62500,0)==27)
 io.println("K5 timer IRQ")
@@ -234,9 +261,21 @@ if netNode.exists() {
     assert(tree.bind(root,network,"eth0",netNode))
     assert(tree.bind(root,network,"udp",udpNode))
 }
+peripherals=new Peripherals()
+if detected { peripherals.discover(board.ports,registry,tree,hardware) }
 mountClasses(registry,tree,classes,bootstrap.manifest())
 assert(tree.lookup(root,".classes.Root").type()=="Class")
+checkData(registry,root)
 jobs=new Jobs(registry,tree,processes,apps)
+terminals=registry.create("terminals")
+assert(tree.bind(root,root,"terminals",terminals))
+sessions=[new Terminal("primary"),new Terminal("secondary")]
+for session in sessions {
+    registry.adopt(session)
+    assert(tree.bind(root,terminals,session.name(),session))
+}
+currentSession=sessions[0]
+editing=false
 assert(tree.lookup(root,".")==root)
 assert(tree.lookup(root,".devices.serial")==screen)
 assert(tree.relative(root,hardware,"serial")==screen)
@@ -266,8 +305,21 @@ extra=0
 discardPaste=false
 while true {
     byte=devices.read(console,root)
+    if byte<0 and editing { byte=peripherals.keyByte(registry,root) }
     if byte>=0 {
-        if discardPaste {
+        if editing {
+            if byte==3 { editing=false }
+            if currentSession.input(byte) {
+                editing=false
+                try {
+                    currentSession.command(root,registry,tree,jobs,screen,storageReady,peripherals)
+                    if currentSession.active.exists() {
+                        foreground=currentSession.active
+                        foreground.focus(true)
+                    }
+                } catch commandError { io.println(commandError) }
+            }
+        } else if discardPaste {
             if byte==29 { discardPaste=false; io.println("detached") }
         } else if foreground.exists() {
             // Bound UART work so a paste cannot starve runnable tasks.
@@ -305,7 +357,10 @@ while true {
             recipient=null(Process)
         } else if pending {
             pending=false
-            if command==33 {
+            if command==0 and (byte==58 or byte==59) {
+                currentSession=sessions[byte-58]
+                editing=true
+            } else if command==33 {
                 if byte==114 or byte==111 or byte==115 { powerControl(byte,Persistent,storageReady) }
                 else { io.println("unknown power command") }
             } else if byte>=48 and byte<=57 {
@@ -359,4 +414,5 @@ while true {
     }
     jobs.foreground=foreground
     jobs.tick(registry,devices,console,screen,Persistent,byte<0)
+    for terminal in sessions { terminal.pollExit() }
 }

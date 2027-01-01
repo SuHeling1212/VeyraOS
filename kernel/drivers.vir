@@ -99,16 +99,147 @@ class NetworkDevice extends Device {
 class Network extends Resource {
     init() { super("network") }
 }
-class Application extends Resource {
-    init(slot) { super("launch"+string(slot)) }
+// A disk image reference is private to the loader. Granting launch access
+// never grants access to the backing record.
+class ImageRef extends Resource {
+    slot=0
+    expected=0
+    init(index,installation) {
+        super("image")
+        this.slot=index
+        this.expected=installation
+    }
+    public func persistentActor() { return false }
 }
-// Offline device types. Discovery must supply real hardware before mounting.
+class Application extends Resource {
+    private image=null(ImageRef)
+    init(label,image) { super(label); this.image=image }
+    func code() { return this.image }
+    public func persistentActor() { return false }
+}
+class Input extends Device {
+    private kind=0
+    init(label,kind) { super(label); this.kind=kind }
+    func readEvent(reg,actor) {
+        if not reg.resolve(actor,reg.id(this),1).exists() { throw "input denied" }
+        return native.inputEvent(this.kind)
+    }
+}
+class Keyboard extends Input {
+    init() { super("keyboard",1) }
+}
+class Mouse extends Input {
+    init() { super("mouse",2) }
+}
 class Display extends Device {
     init() { super("display") }
+    func paint(reg,actor,x,y,width,height,color) {
+        if not reg.resolve(actor,reg.id(this),2).exists() { throw "display denied" }
+        if native.paintRect(x,y,width,height,color)!=1 { throw "invalid rectangle" }
+    }
+    private font=[15629733422,15170933124,33558693422,32247317566,2247698626,32247857695,15621636622,8866891839,15621113390,15067498030,18842895918,32801506878,16660316687,32801080894,33840644639,17734517279,16695017999,18842895921,15170932878,13491046471,18879369809,33840185872,18842572657,18842507057,15621211694,17734518334,14585218606,18879563326,32247333391,4433514655,15621211697,4648912433,11464787505,18834663985,4433521201,33831389247,6643777536,1015808,33285996544,4299228718,0]
+    func label(reg,actor,x,y,text,scale,color) {
+        if not reg.resolve(actor,reg.id(this),2).exists() { throw "display denied" }
+        offset=x
+        for code in string.encode(text) {
+            if offset+scale*5>316 { break }
+            index=39
+            if code>=48 and code<=57 { index=code-48 }
+            else if code>=65 and code<=90 { index=code-55 }
+            else if code>=97 and code<=122 { index=code-87 }
+            else if code==46 { index=36 }
+            else if code==45 { index=37 }
+            else if code==95 { index=38 }
+            else if code==32 { index=40 }
+            assert(native.paintGlyph(offset,y,this.font[index],scale,color)==1)
+            offset+=6*scale
+        }
+    }
+    func present(reg,actor) {
+        if not reg.resolve(actor,reg.id(this),2).exists() { throw "display denied" }
+        if native.presentView()!=1 { throw "display lost" }
+    }
 }
-class Keyboard extends Device {
-    init() { super("keyboard") }
-}
-class Mouse extends Device {
-    init() { super("mouse") }
+class Peripherals {
+    keyboard=null(Keyboard)
+    mouse=null(Mouse)
+    display=null(Display)
+    func discover(ports,reg,tree,devices) {
+        for port in ports {
+            kind=native.peripheralInit(port)
+            item=null(Resource)
+            if kind==1 { this.keyboard=new Keyboard(); item=this.keyboard }
+            if kind==2 { this.mouse=new Mouse(); item=this.mouse }
+            if kind==3 { this.display=new Display(); item=this.display }
+            if item.exists() {
+                reg.adopt(item)
+                assert(tree.bind(reg.root(),devices,item.name(),item))
+            }
+        }
+    }
+    func event(reg,actor,name) {
+        if name=="keyboard" and this.keyboard.exists() { return this.keyboard.readEvent(reg,actor) }
+        if name=="mouse" and this.mouse.exists() { return this.mouse.readEvent(reg,actor) }
+        throw "device unavailable"
+    }
+    private shift=false
+    func keyByte(reg,actor) {
+        if not this.keyboard.exists() { return -1 }
+        packet=this.keyboard.readEvent(reg,actor)
+        if math.floor(packet/281474976710656)!=1 { return -1 }
+        code=math.floor(packet/4294967296)%65536
+        state=packet%4294967296
+        if code==42 or code==54 { this.shift=state!=0; return -1 }
+        if state==0 { return -1 }
+        if code==28 { return 10 }
+        if code==1 { return 3 }
+        if code==14 { return 8 }
+        if code==57 { return 32 }
+        if code==52 { return 46 }
+        if code==53 { return 47 }
+        if code==12 { return 45 }
+        if code==13 {
+            if this.shift { return 43 }
+            return 61
+        }
+        if code>=2 and code<=11 {
+            if this.shift {
+                symbols=string.encode("!@#$%^&*()")
+                return symbols[code-2]
+            }
+            return 48+(code-1)%10
+        }
+        letters=string.encode("qwertyuiopasdfghjklzxcvbnm")
+        index= -1
+        if code>=16 and code<=25 { index=code-16 }
+        if code>=30 and code<=38 { index=code-20 }
+        if code>=44 and code<=50 { index=code-25 }
+        if index<0 { return -1 }
+        if this.shift { return letters[index]-32 }
+        return letters[index]
+    }
+    func draw(reg,actor,selected) {
+        if not this.display.exists() { throw "display unavailable" }
+        info=reg.metadata(actor,selected)
+        if not info.exists() { throw "selection denied" }
+        view=this.display
+        view.paint(reg,actor,0,0,320,200,1052696)
+        view.paint(reg,actor,0,0,320,2,6029264)
+        view.label(reg,actor,12,13,"Veyra   Object Inspector",1,6029264)
+        view.paint(reg,actor,10,32,300,57,2106416)
+        view.label(reg,actor,20,43,info.label,2,15792125)
+        view.label(reg,actor,20,69,info.kind,1,10204878)
+        view.label(reg,actor,16,102,"Identity",1,10204878)
+        view.label(reg,actor,16,122,"Revision",1,10204878)
+        view.label(reg,actor,16,142,"Access",1,10204878)
+        view.label(reg,actor,16,162,"Persistence",1,10204878)
+        view.label(reg,actor,125,102,string(info.oid),1,15792125)
+        view.label(reg,actor,125,122,string(info.revision),1,15792125)
+        access=["NONE","READ","WRITE","CONTROL"]
+        view.label(reg,actor,125,142,access[info.access],1,6029264)
+        state="Transient"
+        if info.persistent { state="Saved" }
+        view.label(reg,actor,125,162,state,1,15792125)
+        view.present(reg,actor)
+    }
 }

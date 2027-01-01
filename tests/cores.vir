@@ -23,6 +23,15 @@ for (round=0;round<12;round++) {
     }
     for (idx=1;idx<=3;idx++) { assert(native.joinCore(idx)==1) }
 }
+// One wakeup consumes two independently preempted contexts. A duplicate
+// enqueue on a different CPU cannot acquire an already queued context.
+assert(native.queueCore(1,runningContexts[1],62500)==1)
+assert(native.queueCore(2,runningContexts[1],62500)==0)
+assert(native.queueCore(1,runningContexts[2],62500)==1)
+assert(native.startQueue(1)==1)
+assert(native.joinQueue(1)==1)
+assert(native.queueResult(runningContexts[1])==1)
+assert(native.queueResult(runningContexts[2])==1)
 for (cleanup=1;cleanup<=3;cleanup++) {
     assert(native.frameFree(runningFrames[cleanup])==1)
     assert(native.resume(runningContexts[cleanup],10000000)==3)

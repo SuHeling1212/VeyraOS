@@ -318,8 +318,26 @@ virel_u64_2_startCore:
     msr icc_igrpen1_el1,x3
     isb
     str xzr,[x0,#40]
+    str xzr,[x0,#48]
     mov x19,x0
     stlr x3,[x0]
+    b .Lnotify
+.LrunQueue:
+    ldr x20,[x19,#16]
+.LnextQueued:
+    add x21,x20,#8192
+    ldr x0,[x21,#296]
+    ldr x1,[x21,#1096]
+    bl .Lresume
+    str x0,[x21,#1104]
+    ldr x1,[x19,#40]
+    add x1,x1,#1
+    str x1,[x19,#40]
+    ldr x20,[x21,#1088]
+    cbnz x20,.LnextQueued
+    mov x0,x19
+    mov x1,#1
+    stlr x1,[x0]
     b .Lnotify
 .LrunUser:
     ldp x0,x1,[x19,#16]
@@ -335,6 +353,8 @@ virel_u64_2_startCore:
 .LwaitWork:
     wfe
     ldar x1,[x0]
+    cmp x1,#4
+    b.eq .LrunQueue
     cmp x1,#3
     b.eq .LrunUser
     cmp x1,#2

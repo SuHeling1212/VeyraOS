@@ -8,11 +8,14 @@ if [ "${VEYRA_DISKLESS:-0}" != 1 ]; then
     if [ ! -e "$disk" ]; then (set -C; dd if=/dev/zero of="$disk" bs=524288 count=1 status=none); fi
     set -- -drive "if=none,file=$disk,format=raw,id=objects" -device virtio-blk-device,drive=objects
 fi
+if [ "${VEYRA_DEVICES:-0}" = 1 ]; then
+    set -- "$@" -device virtio-keyboard-device -device virtio-mouse-device -device virtio-gpu-device
+fi
 cpus=${VEYRA_CPUS:-1}
 case "$cpus" in 1|2|3|4) ;; *) echo "expected 1..4 CPUs" >&2; exit 2;; esac
 # QEMU's ELF boot does not pass the Linux boot protocol's FDT pointer.
 # Export the hardware description for this machine, then load it read-only.
-dtb=${VEYRA_DTB:-build/virt-$cpus.dtb}
+dtb=${VEYRA_DTB:-build/virt-$cpus-${VEYRA_DEVICES:-0}.dtb}
 if [ -z "${VEYRA_DTB:-}" ]; then
     tmp=$(mktemp build/dtb.XXXXXX)
     trap 'rm -f "$tmp"' EXIT
@@ -25,4 +28,7 @@ if [ -n "${VEYRA_NET_FD:-}" ]; then
     case "$VEYRA_NET_FD" in *[!0-9]*) exit 2;; esac
     set -- "$@" -netdev "socket,id=wire,fd=$VEYRA_NET_FD" -device virtio-net-device,netdev=wire,mac=52:54:00:56:45:59
 fi
-exec qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a57 -m "${ram}M" -smp "$cpus" -global virtio-mmio.force-legacy=false "$@" -nodefaults -display none -serial stdio -monitor none -device "loader,file=$dtb,addr=0x45200000,force-raw=on" -kernel build/veyra.elf
+if [ -n "${VEYRA_QMP:-}" ]; then
+    set -- "$@" -qmp "unix:$VEYRA_QMP,server=on,wait=off"
+fi
+exec qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a57 -m "${ram}M" -smp "$cpus" -global virtio-mmio.force-legacy=false "$@" -nodefaults -display "${VEYRA_DISPLAY:-none}" -serial stdio -monitor none -device "loader,file=$dtb,addr=0x45200000,force-raw=on" -kernel build/veyra.elf
