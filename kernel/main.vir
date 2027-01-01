@@ -311,6 +311,11 @@ recipient=null(Process)
 extra=0
 discardPaste=false
 while true {
+    if foreground.exists() and foreground.closing {
+        foreground.focus(false)
+        foreground.clearKeys()
+        foreground=null(Process)
+    }
     byte=devices.read(console,root)
     // A serial command owns its input stream. Only an explicit keyboard
     // session consumes raw keyboard events; otherwise leave them queued
@@ -383,7 +388,7 @@ while true {
                     if not job.exists() and storageReady {
                         if jobs.start(slot,registry,screen) { job=jobs.find(slot) }
                     }
-                    if job.exists() and not job.output.exists() { foreground=job; job.focus(true); io.println("attached") }
+                    if job.exists() and not job.closing and not job.output.exists() { foreground=job; job.focus(true); io.println("attached") }
                     else { io.println("no job") }
                 } else if command==0 {
                     if not storageReady or not jobs.start(slot,registry,screen) { io.println("app rejected") }
@@ -413,8 +418,8 @@ while true {
                 }
                 else if command==100 { job.destination=null(Process); io.println("disconnected") }
                 else if command==112 { job.paused=true; io.println("paused") }
-                else if command==114 { job.paused=false; io.println("resumed") }
-                else if command==107 { jobs.finish(job,registry,Persistent,3); io.println("killed") }
+                else if command==114 { if job.closing { io.println("terminating") } else { job.paused=false; io.println("resumed") } }
+                else if command==107 { if jobs.finish(job,registry,Persistent,3) { io.println("killed") } else { io.println("terminating") } }
                 else if command==104 { job.quantum=125000; io.println("high") }
                 else if command==108 { job.quantum=62500; io.println("normal") }
                 else { io.println(jobs.status(job)) }

@@ -44,6 +44,13 @@ if test "${VEYRA_TEST_RETIRE_OOM:-0}" = 1; then
     sed '/assert(tree.relative(root,hardware,"serial")==screen)/r tests/retire_oom.vir' kernel/main.vir >build/check/main.vir
     entry=build/check/main.vir
 fi
+if test "${VEYRA_TEST_EXIT_OOM:-0}" = 1; then
+    test "${VEYRA_EL1_HEAP:-0}" = 1
+    mkdir -p build/check
+    cp kernel/*.vir build/check/
+    python3 tests/exit_oom_inject.py build/check/loader.vir
+    entry=build/check/main.vir
+fi
 if test "${VEYRA_TEST_GC:-0}" = 1; then
     mkdir -p build/check
     cp kernel/*.vir build/check/

@@ -12,13 +12,14 @@ class Process extends Execution {
     completion=new Completion()
     public func persistentActor() { return false }
     public func executionState() {
+        if this.closing { return "closing" }
         if this.completion.status==1 { return "exited" }
         if this.completion.status==2 { return "failed" }
         if this.completion.status==3 { return "terminated" }
         if this.paused { return "paused" }
         return "active"
     }
-    public func isActive() { return this.completion.status==0 and not this.paused }
+    public func isActive() { return this.completion.status==0 and not this.paused and not this.closing }
     context=0
     slot=0
     installation=0
@@ -37,6 +38,10 @@ class Process extends Execution {
     applicationId=0
     sessionId=0
     paused=false
+    closing=false
+    closingStatus=0
+    exitNotice=0
+    contextReleased=false
     quantum=62500
     state=null(.)
     ticket=null(WriteTicket)
@@ -48,12 +53,14 @@ class Process extends Execution {
     focused=false
     focusChanged=false
     func focus(active) {
+        if active and this.closing { return }
         if active!=this.focused {
             this.focused=active
             this.focusChanged=true
         }
     }
     func key(value) {
+        if this.closing { return false }
         if #this.keys==0 { this.keys=array.fill(4096,0) }
         if this.keyCount==4096 { return false }
         this.keys[(this.keyHead+this.keyCount)%4096]=value
@@ -108,9 +115,13 @@ class Process extends Execution {
         this.peer=null(Process)
     }
     func releasePages() {
-        for id in this.pages {
-            if id!=0 { assert(native.frameFree(id)==1) }
-        }
+        old=this.pages
+        occupied=false
+        for id in old { if id!=0 { occupied=true; break } }
+        if not occupied { return }
+        empty=array.fill(#old,0)
+        for id in old { if id!=0 { assert(native.frameFree(id)==1) } }
+        this.pages=empty
     }
     private func memoryOp(op) {
         n=op%1000
@@ -240,6 +251,9 @@ class Thread extends Execution {
     eventMask=0
     wake=0
     result=0
+    contextReleased=false
+    reapPending=false
+    selectionPending=false
     init(job,context,parent) {
         super("thread")
         this.job=job
@@ -248,7 +262,7 @@ class Thread extends Execution {
     }
     func answer(value) { assert(native.reply(this.context,value)==1) }
     func runnable(devices,console,foreground) {
-        if this.result!=0 or this.job.paused or this.joining!=0 or this.waitSlot>=0 { return false }
+        if this.result!=0 or this.job.paused or this.job.closing or this.joining!=0 or this.waitSlot>=0 { return false }
         if this.screenByte>=0 {
             if foreground.exists() and foreground!=this.job { return false }
             if not devices.write(console,this.job,this.screenByte) { return false }
@@ -362,6 +376,9 @@ class Jobs {
     private active=array.empty(Process)
     private lanes=array.empty(RunQueue)
     private dispatch=array.empty(DispatchSlot)
+    private emptyResults=[]
+    private exitMessage="app exited"
+    private failedMessage="app rejected"
     private executables=array.empty(Application)
     private namedApps=array.empty(Application)
     private appIndex={}
@@ -497,19 +514,6 @@ class Jobs {
         }
         t.waitSlot=slot
     }
-    private func notifyParent(j,status) {
-        if not j.parentJob.exists() { return }
-        parent=j.parentJob
-        parent.childResult[j.port]=status
-        for item in this.threads {
-            if item.job==parent and item.waitSlot==j.port {
-                item.waitSlot=-1
-                parent.childResult[j.port]=0
-                item.answer(status)
-                return
-            }
-        }
-    }
     func find(slot) {
         for j in this.active { if not j.nested and j.slot==slot { return j } }
         return null(Process)
@@ -608,6 +612,7 @@ class Jobs {
         }
     }
     func status(j) {
+        if j.closing { return "closing" }
         if j.paused { return "paused" }
         sleeping=false
         for t in this.threads {
@@ -632,10 +637,25 @@ class Jobs {
     }
     private func forget(t) {
         pos=array.indexOf(this.threads,t)
-        this.threads=array.remove(this.threads,pos)
-        if t.runNext.exists() { this.lanes[t.lane].remove(t) }
-        assert(this.tree.unlink(this.registry.root(),t.job,"t"+string(t.context)))
-        assert(this.registry.retire(this.registry.root(),t))
+        nextThreads=array.remove(this.threads,pos)
+        names=this.tree.launchNames()
+        job=t.job
+        targets=job.related()
+        date=job.modified()
+        revision=job.revision()
+        linked=t.runNext.exists()
+        lane=t.lane
+        if linked { this.lanes[lane].remove(t) }
+        try {
+            assert(this.tree.unlink(this.registry.root(),job,"t"+string(t.context)))
+            assert(this.registry.retire(this.registry.root(),t))
+        } catch failure {
+            this.tree.restoreLaunch(names)
+            job.restoreLaunchState(targets,date,revision)
+            if linked { this.lanes[lane].add(t) }
+            throw failure
+        }
+        this.threads=nextThreads
     }
     private func spawn(t,raw) {
         entries=this.registry.launchEntries()
@@ -661,66 +681,140 @@ class Jobs {
     }
     private func join(t,id) {
         for child in this.threads {
-            if child.job==t.job and child.context==id and child.parent==t.context {
+            if child.job==t.job and child.context==id and child.parent==t.context and not child.reapPending {
                 if child.result==0 { t.joining=id }
-                else { t.answer(child.result); this.forget(child) }
+                else {
+                    child.reapPending=true
+                    t.answer(child.result)
+                    this.retryThread(child)
+                }
                 return
             }
         }
         t.answer(0)
     }
     private func dropSelection(t,space) {
-        try { t.selection.close(space) } catch failure { io.println("checkpoint failed") }
+        try {
+            released=t.selection.releaseHeld()
+            if released==2 and space.exists() {
+                // A failed checkpoint leaves its dirty epoch pending; the
+                // selection was already safely released. Never release twice.
+                try { space.sync() } catch failure {}
+            }
+            return true
+        } catch failure { return false }
+    }
+    private func retryThread(t) {
+        try {
+            if t.selectionPending { return } // tick retries the actual view
+            if t.reapPending { this.forget(t) }
+        } catch failure {}
     }
     private func exited(t,event,space) {
-        this.dropSelection(t,space)
         assert(native.taskRelease(t.context)==1)
+        t.contextReleased=true
         // Completed threads must not contribute to runnable load or be polled.
         this.lanes[t.lane].remove(t)
         t.result=1
         if event!=0 { t.result=2 }
-        consumed=false
+        t.selectionPending=not this.dropSelection(t,space)
         for item in this.threads {
             if item.job==t.job {
                 if item.parent==t.context { item.parent=t.job.context }
                 if item.joining==t.context {
                     item.joining=0
                     item.answer(t.result)
-                    consumed=true
+                    t.reapPending=true
                 }
             }
         }
-        if consumed { this.forget(t) }
+        this.retryThread(t)
     }
     func finish(j,registry,space,status) {
+        if not j.exists() { return true }
+        if not j.closing {
+            j.closing=true
+            j.closingStatus=status
+            j.paused=true
+        }
+        // The stopped object stays registered until cleanup succeeds; tick
+        // retries only uncompleted steps. No released context is run again.
+        try { return this.advanceFinish(j,registry,space) }
+        catch failure { return false }
+    }
+    private func advanceFinish(j,registry,space) {
         // Only attached jobs are scoped to their parent. Ordinary jobs survive.
         for (slot=0;slot<#j.streams;slot++) {
             if j.streams[slot].exists() and j.childResult[slot]==-1 {
                 attached=this.attachedTo(j,slot)
-                if attached.exists() and attached.parentJob==j { this.finish(attached,registry,space,3) }
+                if attached.exists() and attached.parentJob==j {
+                    if not this.finish(attached,registry,space,3) { return false }
+                }
             }
         }
-        j.completion.status=status
-        this.notifyParent(j,status)
-        this.active=array.remove(this.active,array.indexOf(this.active,j))
         i=#this.threads
         while i>0 {
             i--
             t=this.threads[i]
             if t.job==j {
-                if t.context!=j.context and t.result==0 { assert(native.taskRelease(t.context)==1) }
-                this.dropSelection(t,space)
+                if t.context!=j.context and not t.contextReleased {
+                    assert(native.taskRelease(t.context)==1)
+                    t.contextReleased=true
+                }
+                if t.result==0 { t.result=2 }
+                if not this.dropSelection(t,space) { return false }
                 this.forget(t)
             }
         }
-        j.closeEndpoint()
-        j.releasePages()
-        assert(native.taskRelease(j.context)==1)
-        assert(this.tree.unlink(registry.root(),this.processes,"p"+string(registry.id(j))))
-        assert(registry.retire(registry.root(),j))
-        if space.exists() {
-            try { space.sync() } catch err { io.println("checkpoint failed") }
+        if not j.contextReleased {
+            j.closeEndpoint()
+            j.releasePages()
+            assert(native.taskRelease(j.context)==1)
+            j.contextReleased=true
         }
+        // Stage the final list and parent notification before retiring j.
+        nextActive=array.remove(this.active,array.indexOf(this.active,j))
+        parent=j.parentJob
+        parentResults=this.emptyResults
+        waiter=null(Thread)
+        status=j.closingStatus
+        if parent.exists() {
+            parentResults=parent.childResult
+            parentResults[j.port]=status
+            if not parent.closing {
+                for item in this.threads {
+                    if item.job==parent and item.waitSlot==j.port {
+                        waiter=item
+                        parentResults[j.port]=0
+                        break
+                    }
+                }
+            }
+        }
+        completion=j.completion
+        notice=j.exitNotice
+        names=this.tree.launchNames()
+        targets=this.processes.related()
+        date=this.processes.modified()
+        revision=this.processes.revision()
+        try {
+            assert(this.tree.unlink(registry.root(),this.processes,"p"+string(registry.id(j))))
+            assert(registry.retire(registry.root(),j))
+        } catch failure {
+            this.tree.restoreLaunch(names)
+            this.processes.restoreLaunchState(targets,date,revision)
+            throw failure
+        }
+        this.active=nextActive
+        completion.status=status
+        if parent.exists() {
+            parent.childResult=parentResults
+            if waiter.exists() { waiter.waitSlot=-1; waiter.answer(status) }
+        }
+        if space.exists() { try { space.sync() } catch failure {} }
+        if notice==1 { io.println(this.exitMessage) }
+        if notice==2 { io.println(this.failedMessage) }
+        return true
     }
     private func syscall(t,registry,screen,space,devices) {
         op=native.eventValue(t.context)
@@ -877,7 +971,7 @@ class Jobs {
     }
     private func complete(t,event,registry,devices,console,screen,space) {
         // A leader that finished earlier in this batch retired its siblings.
-        if not t.exists() or event==1 or event==2 { return }
+        if not t.exists() or t.job.closing or event==1 or event==2 { return }
         j=t.job
         if event==4 and j.output.exists() {
             b=native.eventValue(t.context)
@@ -904,13 +998,23 @@ class Jobs {
         status=1
         if event!=0 { status=2 }
         captured=j.output.exists() or (this.foreground.exists() and this.foreground!=j)
+        if not captured {
+            j.exitNotice=1
+            if event!=0 { j.exitNotice=2 }
+        }
         this.finish(j,registry,space,status)
-        if captured { return }
-        if event==0 { io.println("app exited") }
-        else { io.println("app rejected") }
     }
     func tick(registry,devices,console,screen,space,idle) {
         delay=10
+        for job in this.active {
+            if job.exists() and job.closing { this.finish(job,registry,space,job.closingStatus) }
+        }
+        for t in this.threads {
+            if t.exists() and not t.job.closing {
+                if t.selectionPending { t.selectionPending=not this.dropSelection(t,space) }
+                if t.reapPending { this.retryThread(t) }
+            }
+        }
         if devices.pump() { delay=1 }
         if space.exists() and space.poll() { delay=1 }
         count=0

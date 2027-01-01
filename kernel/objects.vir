@@ -6,6 +6,13 @@ class Epoch {
 // Runtime identifiers are local to one registry and never serialized.
 class RegistryKey {
     rtc=false
+    // Shared immutable cleared values: closing a selection must not allocate.
+    private blankText=""
+    private blankFields=[""]
+    private blankOctets=[]
+    func emptyText() { return this.blankText }
+    func emptyFields() { return this.blankFields }
+    func emptyOctets() { return this.blankOctets }
     func now() {
         if this.rtc { return native.clockSeconds() }
         return -1
@@ -61,24 +68,34 @@ class . {
     private heldFields=[""]
     private heldOctets=[]
     func retainValue() {
+        assert(this.domain.exists())
+        next=this.readers+1
         if this.readers==0 {
+            text=this.text()
+            fields=this.archivedFields()
+            octets=this.domain.emptyOctets()
+            if this.type()=="Binary" { octets=this.octets() }
+            // All payload reads/allocations precede the retained-view commit.
             this.heldVersion=this.sequence
             this.heldDate=this.lastEdit
-            this.heldText=this.text()
+            this.heldText=text
             this.heldCount=this.count()
-            this.heldFields=this.archivedFields()
-            if this.type()=="Binary" { this.heldOctets=this.octets() }
+            this.heldFields=fields
+            this.heldOctets=octets
         }
-        this.readers++
+        this.readers=next
     }
     func releaseValue() {
         assert(this.readers>0)
-        this.readers--
-        if this.readers!=0 { return false }
-        this.heldText=""
-        this.heldFields=[""]
-        this.heldOctets=array.fill(0,0)
-        this.epoch.touch()
+        if this.readers>1 { this.readers--; return false }
+        // Preallocated immutable empty values make last-view release safe
+        // even when the heap has no available physical pages.
+        version=this.epoch.version+1
+        this.heldText=this.domain.emptyText()
+        this.heldFields=this.domain.emptyFields()
+        this.heldOctets=this.domain.emptyOctets()
+        this.readers=0
+        this.epoch.version=version
         return true
     }
     func diskText() {

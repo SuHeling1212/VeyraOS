@@ -37,16 +37,30 @@ func recordPath(prefix,relative,nested) {
 // A selection belongs to one thread. The live name must still match it.
 class Selection {
     private writable=false
+    private emptyPath=""
     private key=""
     private target=null(.)
-    func close(space) {
+    private retained=false
+    // 0 = no view, 1 = another reader remains, 2 = last reader released.
+    // The selection is cleared only after the view is actually released.
+    func releaseHeld() {
         old=this.target
+        result=0
+        if this.retained and old.exists() {
+            result=1
+            if old.releaseValue() { result=2 }
+        }
         this.target=null(.)
         this.writable=false
-        this.key=""
-        if not old.exists() { return 0 }
-        if old.releaseValue() { space.sync() }
-        return 1
+        this.retained=false
+        this.key=this.emptyPath
+        return result
+    }
+    func close(space) {
+        released=this.releaseHeld()
+        if released==2 { space.sync() }
+        if released>0 { return 1 }
+        return 0
     }
     func invoke(op,actor,context,prefix,registry,space) {
         if op==27 or op==83 or op==164 {
@@ -68,7 +82,7 @@ class Selection {
             item=null(.)
             if op==166 { item=emptyData(kind,parts[#parts-1]) }
             else {
-                if not this.target.exists() or space.entry(this.key)!=this.target { return 0 }
+                if not this.retained or not this.target.exists() or space.entry(this.key)!=this.target { return 0 }
                 if not registry.policy(this.target).allows(actor,1) { return 0 }
                 item=convertedData(this.target,kind)
             }
@@ -80,6 +94,7 @@ class Selection {
             acl=registry.policy(this.target)
             if not acl.set(registry.root(),actor,2) { this.target=null(.); return 0 }
             this.target.retainValue()
+            this.retained=true
             this.writable=true
             this.key=path
             return this.target.identity()
@@ -127,11 +142,12 @@ class Selection {
                 return 0
             }
             this.target.retainValue()
+            this.retained=true
             this.writable=level==2
             this.key=path
             return this.target.identity()
         }
-        if not this.target.exists() or space.entry(this.key)!=this.target { return 0 }
+        if not this.retained or not this.target.exists() or space.entry(this.key)!=this.target { return 0 }
         rights=registry.policy(this.target)
         if not rights.allows(actor,1) { return 0 }
         if op==167 {
