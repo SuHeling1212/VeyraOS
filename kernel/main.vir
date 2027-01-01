@@ -41,6 +41,7 @@ if bootDisk {
     try { bootstrap.read() } catch problem { bootError=problem }
 }
 registry=new Registry()
+if detected and board.clock { registry.enableClock() }
 root=registry.root()
 if bootError=="" { bootstrap.restore(root) }
 serial=new Serial()
@@ -82,7 +83,7 @@ func checkResourceInfo(reg,admin,first,second) {
     assert(#hidden==0)
     before=reg.metadata(admin,oid)
     assert(before.ownerId==reg.id(admin) and before.access==3)
-    assert(not before.timeKnown)
+    assert(before.timeKnown==(before.createdAt>=0 and before.modifiedAt>=0))
     first.retainValue()
     assert(first.releaseValue())
     assert(reg.metadata(admin,oid).revision==before.revision)

@@ -4,7 +4,13 @@ class Epoch {
     func touch() { this.version++ }
 }
 // Runtime identifiers are local to one registry and never serialized.
-class RegistryKey { }
+class RegistryKey {
+    rtc=false
+    func now() {
+        if this.rtc { return native.clockSeconds() }
+        return -1
+    }
+}
 class Resource {
     private domain=null(RegistryKey)
     private runtimeId=0
@@ -13,6 +19,8 @@ class Resource {
         assert(not this.domain.exists() and oid>0)
         this.domain=key
         this.runtimeId=oid
+        this.birth=key.now()
+        this.lastEdit=this.birth
     }
     func oidIn(key) {
         if this.domain==key { return this.runtimeId }
@@ -40,6 +48,8 @@ class Resource {
     private heldFields=[""]
     func retainValue() {
         if this.readers==0 {
+            this.heldVersion=this.sequence
+            this.heldDate=this.lastEdit
             this.heldText=this.text()
             this.heldCount=this.count()
             this.heldFields=this.archivedFields()
@@ -74,9 +84,32 @@ class Resource {
     public func persistentActor() { return true }
     private epoch=new Epoch()
     func observe(clock) { this.epoch=clock }
+    private birth=-1
+    private lastEdit=-1
+    private heldDate=-1
+    private heldVersion=0
     private sequence=0
+    func created() { return this.birth }
+    func modified() { return this.lastEdit }
+    func diskVersion() {
+        if this.readers>0 { return this.heldVersion }
+        return this.sequence
+    }
+    func diskDate() {
+        if this.readers>0 { return this.heldDate }
+        return this.lastEdit
+    }
+    func restoreInfo(birth,date,revision) {
+        if birth< -1 or date< -1 or revision<0 or math.floor(birth)!=birth or math.floor(date)!=date or math.floor(revision)!=revision { throw "invalid object metadata" }
+        this.birth=birth
+        this.lastEdit=date
+        this.sequence=revision
+    }
     func revision() { return this.sequence }
-    func revised() { this.sequence++ }
+    func revised() {
+        this.sequence++
+        if this.domain.exists() { this.lastEdit=this.domain.now() }
+    }
     func changed() { this.revised(); this.epoch.touch() }
     private stable=0
     private payload=""
@@ -204,7 +237,7 @@ class ResourceInfo {
     access=0
     revision=0
     persistent=false
-    // No trusted wall clock yet. Zero is unspecified when timeKnown is false.
+    // No trusted wall clock yet. Negative values are unspecified when timeKnown is false.
     timeKnown=false
     createdAt=0
     modifiedAt=0
@@ -233,6 +266,7 @@ class Registry {
         this.positions["1"]=0
         this.last=1
     }
+    func enableClock() { this.key.rtc=true }
     func root() { return this.system }
     func create(name) { return this.adopt(new Resource(name)) }
     func adopt(obj) {
@@ -283,6 +317,9 @@ class Registry {
         info.label=obj.name()
         info.kind=obj.storedType()
         info.revision=obj.revision()
+        info.createdAt=obj.created()
+        info.modifiedAt=obj.modified()
+        info.timeKnown=info.createdAt>=0 and info.modifiedAt>=0
         info.access=1
         if acl.allows(actor,2) { info.access=2 }
         if acl.allows(actor,3) {

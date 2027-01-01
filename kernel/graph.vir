@@ -157,16 +157,22 @@ class Graph {
     private func restore() {
         input=new Stream()
         input.limit=native.diskEnd()
-        if input.get()!="graph2" { throw "invalid graph version" }
+        format=input.get()
+        if format!="graph2" and format!="graph3" { throw "invalid graph version" }
         this.sequence=number(input.get())
         count=number(input.get())
+        seen={}
+        if count<0 or count!=math.floor(count) or this.sequence<count or this.sequence!=math.floor(this.sequence) { throw "invalid graph header" }
         // Pass one creates exactly one instance for every reachable identity.
         for (i=0;i<count;i++) {
             kind=input.get()
             obj=instantiate(kind,input.get(),input)
             this.registry.adopt(obj)
             obj.observe(this.epoch)
-            obj.identify(number(input.get()))
+            stableId=number(input.get())
+            if stableId<=0 or stableId>this.sequence or math.floor(stableId)!=stableId or map.contains(seen,string(stableId)) { throw "invalid identity" }
+            seen[string(stableId)]=1
+            obj.identify(stableId)
             obj.edit(input.get())
             obj.restoreCount(number(input.get()))
             this.objects=array.append(this.objects,obj)
@@ -196,6 +202,15 @@ class Graph {
             this.roots[name]=slot
             this.mountPath(name,this.ref(slot))
         }
+        for restored in this.objects {
+            if format=="graph3" {
+                created=number(input.get())
+                modified=number(input.get())
+                revision=number(input.get())
+                restored.restoreInfo(created,modified,revision)
+            } else { restored.restoreInfo(-1,-1,0) }
+        }
+        if input.pos!=input.limit { throw "unexpected graph trailer" }
     }
     func recordAt(prefix,index,includeObjects,nested) {
         for path in this.roots {
@@ -289,7 +304,7 @@ class Graph {
         }
         output=new Stream()
         output.limit=131072
-        output.put("graph2")
+        output.put("graph3")
         output.put(string(this.sequence))
         output.put(string(#this.objects))
         for obj in this.objects {
@@ -320,6 +335,11 @@ class Graph {
         for name in this.roots {
             output.put(name)
             output.put(string(this.roots[name]))
+        }
+        for saved in this.objects {
+            output.put(string(saved.created()))
+            output.put(string(saved.diskDate()))
+            output.put(string(saved.diskVersion()))
         }
         if this.generation>0 and native.sameGraph(output.pos)==1 {
             this.written=this.epoch.version

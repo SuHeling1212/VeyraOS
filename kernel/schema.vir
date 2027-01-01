@@ -39,6 +39,7 @@ class Value extends Resource {
     }
     public func replaceField(index,value) {
         if index<0 or index*3+2>=#this.fields { return false }
+        if this.fields[index*3+2]==value { return true }
         this.fields[index*3+2]=value
         this.changed()
         return true
