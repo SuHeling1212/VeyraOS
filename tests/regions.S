@@ -12,6 +12,11 @@ _start:
     mov x0,#3
     svc #4
     mov x19,x0
+    // Same demand-paged GC address in three processes, reused over three rounds.
+    mov x23,#0x81200000
+    ldur x1,[x23,#-8]
+    cbnz x1,fail
+    stur x19,[x23,#-8]
     mov x20,#0x84000000
     mov x21,#0x84200000
     check 32,1
@@ -32,7 +37,7 @@ _start:
 small:
     cmp x19,#2
     b.ne wait
-.if extents >= 88
+.if extents >= 70
     check 62,1
     check 63,32
     check 32,1
@@ -43,6 +48,9 @@ small:
 wait:
     mov x0,#3
     svc #4
+    ldur x1,[x23,#-8]
+    cmp x1,x19
+    b.ne fail
     ldr x1,[x20]
     cmp x1,x19
     b.ne fail

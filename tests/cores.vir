@@ -1,4 +1,4 @@
-// Each task's eight extents pass through all four lanes twice.
+// Rotate the two startup extents across all four lanes.
 for (turn=0;turn<20;turn++) {
     sample=native.taskCreate()
     assert(sample>0)

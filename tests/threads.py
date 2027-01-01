@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 for slot in [0,2,3,4]:
                     run(slot,b'app exited')
                 ram=int(Path('build/ram-mib').read_text())
-                run(1,str(100*((ram-156)//16-1)).encode(),b'app exited')
+                run(1,str(100*(min(96,(ram-156)//2-1)-1)).encode(),b'app exited')
                 print('native and managed threads OK',i,flush=True)
         finally:
             vm.terminate()

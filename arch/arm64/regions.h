@@ -115,6 +115,19 @@ U virel_u64_1_pageFault(U task) {
     U s=taskSlot(task);
     if(!s) return 0;
     U ctx=CONTEXT(s),esr=WORD(ctx+880),addr=WORD(ctx+888);
+    // L3 translation faults in the private runtime only. Native threads
+    // use the leader's table; managed workers own independent GC pages.
+    if(WORD(ctx+288) && (esr>>26)==0x24 && (esr&0x4bf)==7) {
+        if(addr<0x80600000UL || addr>=0x81200000UL) {
+            if(addr<0x88000000UL || addr>=0x88200000UL) return 0;
+        }
+        U owner=WORD(ctx+856)==SLOT(s)?s:WORD(ctx+872);
+        if(owner<2 || owner>=LIMIT || WORD(ctx+856)!=SLOT(owner)) return 0;
+        if(!runtimePage(owner,(addr-0x80000000UL)/BLOCK,(addr>>12)&511)) return 0;
+        invalidate();
+        WORD(ctx+288)=0;
+        return 1;
+    }
     // Lower-EL data abort, valid FAR, L2 translation fault only.
     if(!WORD(ctx+288) || (esr>>26)!=0x24 || (esr&0x4bf)!=6) return 0;
     if(addr<0x90000000UL || addr>=0x94000000UL) return 0;

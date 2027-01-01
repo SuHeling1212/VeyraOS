@@ -70,38 +70,66 @@ static void joinCores(void) {
     for(U i=1;i<4;i++)
         while(coreState(i)==2) __asm__ volatile("wfe":::"memory");
 }
-U virel_u64_0_taskCreate(void) {
+// The lower half of the stack extent is never mapped as a stack. Six
+// private L3 tables and 250 demand pages fit there without moving the guard.
+#define NEXT_PAGE(s) WORD(CONTEXT(s)+904)
+#define END_PAGE(s) WORD(CONTEXT(s)+912)
+static int runtimePage(U s,U l2,U n) {
+    U entry=(WORD(SLOT(s)+8*l2)&~4095UL)+8*n;
+    if(WORD(entry)) return 1; // simultaneous faults on a shared table
+    if(NEXT_PAGE(s)==END_PAGE(s)) {
+        U i=0;
+        while(i<EXTENTS && WORD(0x48040000UL+8*i)) i++;
+        if(i==EXTENTS) return 0;
+        WORD(0x48040000UL+8*i)=s;
+        NEXT_PAGE(s)=POOL+i*BLOCK;
+        END_PAGE(s)=NEXT_PAGE(s)+BLOCK;
+    }
+    U addr=NEXT_PAGE(s);
+    NEXT_PAGE(s)+=4096;
+    clearWords(addr,4096);
+    WORD(entry)=addr|0x747UL|(3UL<<53);
+    return 1;
+}
+static U createTask(U leader) {
     for(U s=2;s<LIMIT;s++) {
         U ctx=CONTEXT(s);
         if(WORD(ctx+296)) continue;
         if(SERIAL>=0x7ffffffffffffffcUL) return 0;
         clearWords(SLOT(s),16384);
-        // Each address space owns independently allocated 2 MiB extents.
-        U count=0;
-        for(U i=0;i<EXTENTS && count<8;i++){
+        U data=0,code=0;
+        for(U i=0;i<EXTENTS;i++) {
             U owner=0x48040000UL+i*8;
             if(WORD(owner)) continue;
             WORD(owner)=s;
-            U ram=POOL+i*BLOCK;
-            clearExtent(ram,count);
-            if(count==0){
-                U stack=SLOT(s)+12288;
-                WORD(SLOT(s)+16)=stack|3;
-                for(U j=256;j<512;j++)
-                    WORD(stack+j*8)=(ram+j*4096)|0x747UL|(3UL<<53);
-            }else if(count<7){
-                WORD(SLOT(s)+8*(count+2))=ram|0x745UL|(3UL<<53);
-            }else WORD(ctx+312)=ram;
-            count++;
+            if(!data) {
+                data=POOL+i*BLOCK;
+                if(leader) break;
+            } else { code=POOL+i*BLOCK; break; }
         }
-        joinCores();
-        if(count!=8){
-            for(U i=0;i<EXTENTS;i++) if(WORD(0x48040000UL+i*8)==s) WORD(0x48040000UL+i*8)=0;
+        if(!data) return 0;
+        if(!leader && !code) {
+            WORD(0x48040000UL+8*((data-POOL)/BLOCK))=0;
             return 0;
         }
-        WORD(SLOT(s)+64*8)=WORD(SLOT(s)+3*8); // first managed heap block
+        clearExtent(data,SERIAL/2);
+        if(code) clearExtent(code,SERIAL/2+1);
+        joinCores();
+        U stack=SLOT(s)+12288;
+        WORD(SLOT(s)+16)=stack|3;
+        for(U j=256;j<512;j++) WORD(stack+j*8)=(data+j*4096)|0x747UL|(3UL<<53);
+        for(U j=0;j<6;j++) WORD(SLOT(s)+8*(3+j))=(data+j*4096)|3;
+        NEXT_PAGE(s)=data+6*4096;
+        END_PAGE(s)=data+BLOCK/2;
+        // Initial working set for startup and non-faulting kernel probes.
+        for(U j=3;j<=5;j++) runtimePage(s,j,0);
+        // Startup writes the GC cursor immediately after the bitmap (up to 256 KiB).
+        for(U j=1;j<=64;j++) runtimePage(s,4,j);
+        WORD(SLOT(s)+64*8)=WORD(SLOT(s)+3*8);
         WORD(SLOT(s)+72)=(SLOT(s)+4096)|3;
-        install(s,WORD(ctx+312));
+        WORD(ctx+312)=code;
+        if(leader) WORD(SLOT(s))=WORD(SLOT(leader));
+        else install(s,code);
         WORD(ctx+856)=SLOT(s);
         WORD(ctx+248)=0x805fffd0;
         WORD(ctx+256)=0x80000000;
@@ -112,16 +140,16 @@ U virel_u64_0_taskCreate(void) {
     }
     return 0;
 }
+U virel_u64_0_taskCreate(void) { return createTask(0); }
 #include "regions.h"
 // Managed workers run the same immutable image with private runtime storage.
 // Both kinds of threads reference the leader's live shared page table.
 U virel_u64_1_workerCreate(U leader) {
     U root=taskSlot(leader);
     if(!root || !WORD(CONTEXT(root)+864)) return 0;
-    U handle=virel_u64_0_taskCreate();
+    U handle=createTask(root);
     U s=taskSlot(handle);
     if(!s) return 0;
-    WORD(SLOT(s))=WORD(SLOT(root));
     WORD(SLOT(s)+72)=WORD(SLOT(root)+72);
     for(U n=0;n<32;n++) REGION(s,n)=REGION(root,n);
     for(U n=0;n<32;n++) SPARSE(s,n)=SPARSE(root,n);
