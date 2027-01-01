@@ -63,3 +63,61 @@ U virel_u64_2_kernelHeapDiscard(U begin,U end) {
     kernelDiscardRange(begin,end);
     return 1;
 }
+
+// Virel opt-in runtime ABI. Commit the heap and the worst-case GC worklist
+// together: a collector must not be unable to trace the live heap on OOM.
+// The initial control words in the low, pre-MMU area are initialized by Virel.
+#define KERNEL_HEAP_CONTROL 0x43080000UL
+#define KERNEL_MARK_BASE (KERNEL_META_BASE+0x02000000UL)
+static U alignPage(U n) { return (n+4095)&~4095UL; }
+static U bitmapLimit(U heapLimit) {
+    U bytes=heapLimit-KERNEL_HEAP_BASE;
+    return KERNEL_META_BASE+alignPage((bytes+63)/64);
+}
+static U markLimit(U heapLimit) {
+    U bytes=heapLimit-KERNEL_HEAP_BASE;
+    return KERNEL_MARK_BASE+alignPage(((bytes+23)/24)*8);
+}
+static int commitIfNeeded(U a,U b) { return a==b||virel_u64_2_kernelHeapCommit(a,b); }
+static void discardIfNeeded(U a,U b) { if(a<b) kernelDiscardRange(a,b); }
+static int tryKernelGrow(U old,U end) {
+    if(!commitIfNeeded(old,end)) return 0;
+    if(!commitIfNeeded(bitmapLimit(old),bitmapLimit(end))) {
+        discardIfNeeded(old,end); return 0;
+    }
+    if(!commitIfNeeded(markLimit(old),markLimit(end))) {
+        discardIfNeeded(bitmapLimit(old),bitmapLimit(end));
+        discardIfNeeded(old,end); return 0;
+    }
+    return 1;
+}
+U virel_u64_2_kernelHeapGrow(U old,U wanted) {
+    if(old!=WORD(KERNEL_HEAP_CONTROL+8)||old<KERNEL_HEAP_BASE||old>=wanted||wanted>KERNEL_VA_END||(old&4095)) return 0;
+    U hint=(wanted+BLOCK-1)&~(BLOCK-1);
+    if(tryKernelGrow(old,hint)) return hint;
+    U minimum=alignPage(wanted);
+    if(minimum!=hint&&tryKernelGrow(old,minimum)) return minimum;
+    return 0;
+}
+U virel_u64_2_kernelHeapTrim(U live,U old) {
+    if(old!=WORD(KERNEL_HEAP_CONTROL+8)||live<KERNEL_HEAP_BASE||live>old||old>KERNEL_VA_END||(old&4095)) return 0;
+    U end=alignPage(live);
+    discardIfNeeded(end,old);
+    discardIfNeeded(bitmapLimit(end),bitmapLimit(old));
+    discardIfNeeded(markLimit(end),markLimit(old));
+    return end;
+}
+
+U virel_u64_0_kernelHeapPages(void) {
+    U total=0;
+    for(U slot=510;slot<=511;slot++) {
+        U dir=PHYS(WORD(TABLES+8*slot));
+        for(U i=0;i<512;i++) {
+            U table=WORD(dir+8*i);
+            if(!table) continue;
+            total++; // dynamic level-3 table page
+            for(U n=0;n<512;n++) if(LEAF(table,n)&1) total++;
+        }
+    }
+    return total;
+}

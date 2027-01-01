@@ -6,7 +6,8 @@ class Memory extends Resource {
         if this.type()!="Memory" { return array.fill(0,"") }
         used=native.poolUsed()
         capacity=native.poolCapacity()
-        return ["usedPages","number",string(used),"capacityPages","number",string(capacity),"freePages","number",string(capacity-used)]
+        kernelPages=native.kernelHeapPages()
+        return ["usedPages","number",string(used),"capacityPages","number",string(capacity),"freePages","number",string(capacity-used),"kernelHeapPages","number",string(kernelPages),"nonKernelHeapPages","number",string(used-kernelPages)]
     }
 }
 class Frame extends Memory {

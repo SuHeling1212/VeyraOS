@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: SuHeling1212/Virel
-          ref: 450171e5145456f85fe4fd7a87f4a69123a83c2d
+          ref: 185142bc9497929ec46b5c59f7523315c81446a9
           path: compiler
       - uses: actions/setup-java@v4
         with:
@@ -34,3 +34,6 @@ jobs:
       - run: VIRELC=compiler/virelc OPT=${{ matrix.opt }} VEYRA_TEST_SMP=1 ./build.sh && VEYRA_CPUS=4 python3 tests/boot.py
       - if: matrix.opt == 2
         run: VIRELC=compiler/virelc python3 tests/pressure.py
+      - run: VIRELC=compiler/virelc OPT=${{ matrix.opt }} python3 tests/kernelheap.py
+      - if: matrix.opt == 2
+        run: VIRELC=compiler/virelc VEYRA_EL1_HEAP=1 ./build.sh && VIRELC=compiler/virelc VEYRA_CPUS=4 python3 tests/records.py && VIRELC=compiler/virelc VEYRA_CPUS=4 python3 tests/threads.py

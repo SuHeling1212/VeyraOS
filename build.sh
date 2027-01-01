@@ -18,6 +18,12 @@ if test "${VEYRA_PRESSURE:-0}" = 1; then
     sed '/io.println("K2 page isolation")/r tests/pressure.vir' kernel/main.vir >build/check/main.vir
     entry=build/check/main.vir
 fi
+if test "${VEYRA_TEST_KERNEL_HEAP:-0}" = 1; then
+    mkdir -p build/check
+    cp kernel/*.vir build/check/
+    sed -e '/assert(native.earlyInit()==1)/r tests/kernelheap_probe.vir' -e '/io.println("K15 recovery")/r tests/kernelheap.vir' kernel/main.vir >build/check/main.vir
+    entry=build/check/main.vir
+fi
 if test "${VEYRA_TEST_GC:-0}" = 1; then
     mkdir -p build/check
     cp kernel/*.vir build/check/
@@ -58,5 +64,6 @@ if test -n "${VEYRA_INIT_SLOT:-}${VEYRA_INIT_GRANTS:-}" || test "${VEYRA_INIT_FO
 fi
 set -- --target arm64-virt-runtime "$entry" -o build/veyra.elf --native-object build/virt.o --native-object build/enter.o --native-object build/boot.o --mmu off --allow-hardware uart0 --opt-level "${OPT:-2}"
 if test "${VEYRA_TEST_PANIC:-0}" = 1; then set -- "$@" --native-object build/panic.o; fi
+if test "${VEYRA_EL1_HEAP:-0}" = 1; then set -- "$@" --kernel-heap on; fi
 "${VIRELC:-../repo/virelc}" "$@"
 echo "$ram" >build/ram-mib
