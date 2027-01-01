@@ -222,20 +222,26 @@ command=0
 recipient=null(Job)
 foreground=null(Job)
 extra=0
+discardPaste=false
 while true {
     byte=devices.read(console,root)
     if byte>=0 {
-        if foreground.exists() {
-            if byte==29 {
-                foreground.focus(false)
-                foreground.keys=[]
-                foreground=null(Job)
-                io.println("detached")
-            } else if not foreground.key(byte) {
-                foreground.focus(false)
-                foreground.keys=[]
-                foreground=null(Job)
-                io.println("input overflow: detached")
+        if discardPaste {
+            if byte==29 { discardPaste=false; io.println("detached") }
+        } else if foreground.exists() {
+            // Bound UART work so a paste cannot starve runnable tasks.
+            for (burst=0;burst<32;burst++) {
+                if byte==29 or not foreground.key(byte) {
+                    foreground.focus(false)
+                    foreground.clearKeys()
+                    foreground=null(Job)
+                    if byte==29 { io.println("detached") }
+                    else { discardPaste=true; io.println("input overflow: press Ctrl+]") }
+                    break
+                }
+                if burst==31 { break }
+                byte=devices.read(console,root)
+                if byte<0 { break }
             }
         } else if extra!=0 {
             if not recipient.exists() { io.println("no job") }

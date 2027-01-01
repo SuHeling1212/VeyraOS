@@ -17,8 +17,10 @@ class Job extends Resource {
     state=null(Resource)
     ticket=null(WriteTicket)
     inbox=[]
-    // Foreground input is separate from IPC. No other job can inject keys.
-    keys=[]
+    // Physical input or parent terminal input. Never mixed with IPC.
+    private keys=[]
+    private keyHead=0
+    private keyCount=0
     focused=false
     focusChanged=false
     func focus(active) {
@@ -28,9 +30,26 @@ class Job extends Resource {
         }
     }
     func key(value) {
-        if #this.keys>=512 { return false }
-        this.keys=array.append(this.keys,value)
+        if this.keyCount==4096 { return false }
+        this.keys[(this.keyHead+this.keyCount)%4096]=value
+        this.keyCount++
         return true
+    }
+    func clearKeys() {
+        this.keyHead=0
+        this.keyCount=0
+    }
+    func readKeys() {
+        if not this.messageReady() { return 0 }
+        n=this.keyCount
+        if n>511 { n=511 }
+        for (i=0;i<n;i++) {
+            if native.messageWrite(this.context,i+1,this.keys[(this.keyHead+i)%4096])!=1 { return 0 }
+        }
+        if native.messageWrite(this.context,0,n)!=1 { return 0 }
+        this.keyHead=(this.keyHead+n)%4096
+        this.keyCount-=n
+        return n
     }
     output=null(TerminalChannel)
     streams=array.empty(TerminalChannel)
@@ -98,6 +117,7 @@ class Job extends Resource {
         for (i=0;i<10;i++) { this.streams=array.append(this.streams,null(TerminalChannel)) }
         this.childResult=array.fill(10,0)
         this.pages=array.fill(257,0)
+        this.keys=array.fill(4096,0)
         this.slot=index
         this.port=index
         this.context=handle
@@ -105,7 +125,7 @@ class Job extends Resource {
     }
     func readyEvents(mask) {
         bits=0
-        if mask%2==1 and #this.keys>0 { bits++ }
+        if mask%2==1 and this.keyCount>0 { bits++ }
         if mask%4>=2 and #this.inbox>0 { bits+=2 }
         if mask%8>=4 {
             for status in this.childResult {
@@ -123,9 +143,10 @@ class Job extends Resource {
     }
     func takeByte(keyboard) {
         if keyboard {
-            if #this.keys==0 { return 0 }
-            value=this.keys[0]
-            this.keys=array.remove(this.keys,0)
+            if this.keyCount==0 { return 0 }
+            value=this.keys[this.keyHead]
+            this.keyHead=(this.keyHead+1)%4096
+            this.keyCount--
             return value+1
         }
         if #this.inbox==0 { return 0 }
@@ -216,9 +237,9 @@ class Thread {
             this.answer(received)
         }
         if this.readingKey {
-            if #this.job.keys==0 { return false }
-            this.answer(this.job.keys[0])
-            this.job.keys=array.remove(this.job.keys,0)
+            nextKey=this.job.takeByte(true)
+            if nextKey==0 { return false }
+            this.answer(nextKey-1)
             this.readingKey=false
         }
         if this.waiting {
@@ -451,6 +472,7 @@ class Jobs {
         }
         else if op==77 { t.answer(6) }
         else if op==28 { t.readingKey=true }
+        else if op==98 { t.answer(t.job.readKeys()) }
         else if op==97 {
             t.job.focusChanged=false
             if t.job.focused { t.answer(1) }
