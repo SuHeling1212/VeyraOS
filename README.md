@@ -558,3 +558,7 @@ s.close()
 两个根 Terminal 对象现在使用真正驻留 ARM64 内核的 Virel 语法解析器与有界 AST 解释器，输入不再限于整数计算。前缀 `=` 接受精确整数、分数、十进制、科学计数及十六进制、布尔逻辑（含短路）、UTF-8 字符串、数组、字符串键Map、COW索引赋值、if/else、while、for、for-in、break/continue、函数与递归、少量标准库，以及使用对象权限检查的 `.devices.serial.name()`、`.classes.Terminal.field("base")` 等只读路径与方法。命名应用仍可通过 run 命令启动。每个 Terminal 有独立变量、函数和历史；解析或求值失败恢复该次命令前的变量/函数，输出在成功后才提交。编辑支持 UTF-8 字符退格和超长输入拒绝，不会执行截断的命令。
 
 有界解释器目前只支持上述 Virel 子集，并非内核运行完整编译器：尚不支持 class/new/import/任意本地硬件调用、全语言静态分析、完整标准库和原生动态编译。每条命令1024字节、512 token、4096求值步骤、32层值/语法嵌套、16层函数递归；范围超出时返回错误而非无限占用CPU0。运行在真正的 VeyraOS 中，不需要宿主解释器参与交互。实际 `tests/repl.py` 验证精确十进制、幂结合性、短路、UTF-8、数组/Map复制语义、循环、递归、错误回滚、对象权限和两个终端的环境隔离。
+
+普通图形应用也可创建由自身 Process 所有的 Terminal 对象（`.processes.p<OID>.terminal`），通过 `sdk/terminal.vir` 的 `new terminal.Session()`、`execute(source)` 和 `close()` 使用同一原生解释器。每个进程一个私有会话，求值主体是调用者Process而非root；`object(oid)` 只有在该对象对调用者可读时才返回引用。返回值由状态（1成功、2语言错误）及UTF-8文本组成，不泄露到根串口。分块输出可跨511字节和UTF-8字符边界，SDK拼接后解码；前一结果未读完则拒绝覆盖。进程退出自动注销Terminal及其授权关系。底层ABI 280/281/282/283 分别为打开/求值/读取/关闭。
+
+`tests/terminal_service.py` 两个真实EL0应用验证独立变量、拥有对象读取、无权访问根设备及其他进程的Terminal、600字节中文输出跨消息块、关闭/退出后对象与物理页回收。

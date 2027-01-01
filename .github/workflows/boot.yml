@@ -55,4 +55,4 @@ jobs:
       - if: matrix.opt == 2 && matrix.heap == 1
         run: VIRELC=compiler/virelc python3 tests/defaultheap.py
       - run: VIRELC=compiler/virelc OPT=${{ matrix.opt }} python3 tests/surface_native.py
-      - run: VIRELC=compiler/virelc OPT=${{ matrix.opt }} bash -c "./build.sh && python3 tests/graphics.py && python3 tests/compositor.py && python3 tests/repl.py"
+      - run: VIRELC=compiler/virelc OPT=${{ matrix.opt }} bash -c "./build.sh && python3 tests/graphics.py && python3 tests/compositor.py && python3 tests/repl.py && python3 tests/terminal_service.py"

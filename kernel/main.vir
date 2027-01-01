@@ -1,4 +1,3 @@
-import "session.vir"
 import "bootstrap.vir"
 import "inspection.vir"
 import "board.vir"

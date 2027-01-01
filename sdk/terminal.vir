@@ -1,0 +1,43 @@
+// A graphical or text application owns an ordinary Terminal object.
+// Commands are evaluated inside VeyraOS using the calling Process principal.
+namespace terminal {
+    class Result {
+        status=0
+        text=""
+        init(status,text) { this.status=status;this.text=text }
+        public func succeeded() { return this.status==1 }
+    }
+    class Session {
+        private oid=0
+        init() {
+            CPU.invoke(62001)
+            this.oid=CPU.invoke(280)
+            if this.oid==0 { throw "terminal unavailable" }
+        }
+        public func id() { return this.oid }
+        public func execute(source) {
+            if this.oid==0 { throw "terminal closed" }
+            data=string.encode(source)
+            if #data>511 { throw "terminal source limit" }
+            Shared.store(512,#data)
+            for (i=0;i<#data;i++) { Shared.store(513+i,data[i]) }
+            status=CPU.invoke(281)
+            if status!=1 and status!=2 { throw "terminal evaluation unavailable" }
+            output=[]
+            while true {
+                count=CPU.invoke(282)
+                if count>511 or count!=Shared.load(512) { throw "terminal output protocol" }
+                if count==0 { break }
+                for (i=0;i<count;i++) { output=array.append(output,Shared.load(513+i)) }
+                if #output>16384 { throw "terminal output limit" }
+            }
+            return new Result(status,string.decode(output))
+        }
+        public func close() {
+            if this.oid==0 { return true }
+            if CPU.invoke(283)!=1 { return false }
+            this.oid=0
+            return true
+        }
+    }
+}

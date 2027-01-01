@@ -417,6 +417,8 @@ class Evaluator {
     private remaining=0
     private output=[""]
     private outputModes=[false]
+    private response=[]
+    private outputSize=0
     private registry=null(Registry)
     private tree=null(ObjectTree)
     private actor=null(.)
@@ -534,9 +536,17 @@ class Evaluator {
         if fn=="io.println" or fn=="io.print" {
             if #args!=1 { throw "one argument required" }
             if #this.output>=32 { throw "output limit" }
-            this.output=array.append(this.output,args[0].render())
+            rendered=args[0].render()
+            this.outputSize+=#string.encode(rendered)+1
+            if this.outputSize>8192 { throw "output limit" }
+            this.output=array.append(this.output,rendered)
             this.outputModes=array.append(this.outputModes,fn=="io.println")
             return new EvalValue("void")
+        }
+        if fn=="object" and #args==1 {
+            id=args[0].numeric()
+            if not this.registry.resolve(this.actor,id,1).exists() { throw "object unavailable" }
+            return evalObject(id)
         }
         if fn=="string" and #args==1 { return evalString(args[0].render()) }
         if fn=="number" and #args==1 {
@@ -749,9 +759,16 @@ class Evaluator {
         }
         throw "unsupported syntax"
     }
+    func bytes() { return this.response }
+    func flush() {
+        for (i=0;i<#this.output;i++) {
+            if this.outputModes[i] { io.println(this.output[i]) }
+            else { io.print(this.output[i]) }
+        }
+    }
     func evaluate(text,registry,tree,actor) {
         this.registry=registry; this.tree=tree; this.actor=actor
-        this.remaining=4096; this.output=array.fill(0,"");this.outputModes=array.fill(0,false)
+        this.remaining=4096; this.output=array.fill(0,"");this.outputModes=array.fill(0,false);this.outputSize=0
         this.callDepth=0;this.loopDepth=0
         previous=this.names
         previousValues=this.values
@@ -760,10 +777,15 @@ class Evaluator {
             program=this.parser.parse(text)
             result=this.eval(program)
             display=result.render()
+            combined=""
             for (i=0;i<#this.output;i++) {
-                if this.outputModes[i] { io.println(this.output[i]) }
-                else { io.print(this.output[i]) }
+                combined=combined+this.output[i]
+                if this.outputModes[i] { combined=combined+"\n" }
             }
+            if display!="" { combined=combined+display+"\n" }
+            bytes=string.encode(combined)
+            if #bytes>16384 { throw "output limit" }
+            this.response=bytes
             return display
         } catch failure {
             this.names=previous
