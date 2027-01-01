@@ -1,0 +1,26 @@
+// Execute-only access to named installed applications. Process handles are
+// runtime object identities, never disk slot numbers.
+namespace applications {
+    private func request(id,op) {
+        CPU.invoke(62001)
+        data=string.encode(string(id))
+        if #data>32 { return 0 }
+        Shared.store(512,#data)
+        for (i=0;i<#data;i++) { Shared.store(513+i,data[i]) }
+        return CPU.invoke(op)
+    }
+    func next(after) { return applications.request(after,276) }
+    func name(id) {
+        count=applications.request(id,277)
+        if count==0 { return "" }
+        data=array.fill(count,0)
+        for (i=0;i<count;i++) { data[i]=Shared.load(513+i) }
+        return string.decode(data)
+    }
+    func launch(id) { return applications.request(id,278) }
+    func status(id) { return applications.request(id,279) }
+    func stop(id) { return applications.request(id,284)==1 }
+    func nextProcess(after) { return applications.request(after,285) }
+    func pause(id) { return applications.request(id,286)==1 }
+    func resume(id) { return applications.request(id,287)==1 }
+}

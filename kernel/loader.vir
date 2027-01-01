@@ -103,6 +103,7 @@ class Process extends Execution {
         return "app"
     }
     applicationId=0
+    launcherId=0
     sessionId=0
     paused=false
     closing=false
@@ -493,7 +494,7 @@ class Jobs {
         candidate=null(Process)
         if oid!=0 {
             for job in this.active {
-                if this.registry.id(job)==oid and not job.closing and job.surface.exists() and job.surface.active { candidate=job; break }
+                if this.registry.id(job)==oid and not job.closing { candidate=job; break }
             }
             if not candidate.exists() or not this.peripherals.display.exists() { return 0 }
         }
@@ -537,8 +538,8 @@ class Jobs {
         return base
     }
     private func closeSurface(job) {
-        if not job.surface.exists() { return true }
         if this.graphicsOwner==job { assert(this.grantGraphics(this.registry.root(),0)==1) }
+        if not job.surface.exists() { return true }
         surface=job.surface
         if surface.active {
             if native.surfaceClose(job.context)!=1 { return false }
@@ -756,16 +757,91 @@ class Jobs {
             if this.registry.id(app)!=oid { continue }
             image=app.code()
             if not this.registry.contains(image) { return null(Process) }
-            j=this.load(image.slot,this.registry,screen,image.expected,oid)
-            if j.exists() {
-                j.nested=true
-                j.nameInstance(app.name())
-                j.applicationId=oid
-                j.sessionId=sessionId
-            }
-            return j
+            launcher=this.registry.id(actor)
+            return this.load(image.slot,this.registry,screen,image.expected,oid,app.name(),sessionId,launcher)
         }
         return null(Process)
+    }
+    func authorizeNamed(admin,oid,label,enabled) {
+        if admin!=this.registry.root() { return 0 }
+        principal=null(Process)
+        for job in this.active {
+            if this.registry.id(job)==oid and not job.closing { principal=job;break }
+        }
+        if not principal.exists() { return 0 }
+        for app in this.namedApps {
+            if app.name()==label {
+                if this.registry.policy(app).setExecute(admin,principal,enabled) { return 1 }
+                return 0
+            }
+        }
+        return 0
+    }
+    func controlProcess(admin,oid,action,space) {
+        if admin!=this.registry.root() { return 0 }
+        for job in this.active {
+            if this.registry.id(job)==oid {
+                if action=="kill" { this.finish(job,this.registry,space,3);return 1 }
+                if job.closing { return 0 }
+                if action=="pause" { job.paused=true;return 1 }
+                if action=="resume" { job.paused=false;return 1 }
+            }
+        }
+        return 0
+    }
+    private func namedOp(t,op,screen,space) {
+        job=t.job
+        if t.context!=job.context or not job.messageReady() or job.closing { return 0 }
+        oid=fieldInteger(messageText(job.context,32))
+        if oid<0 { return 0 }
+        if op==276 {
+            next=0
+            for app in this.namedApps {
+                id=this.registry.id(app)
+                if id>oid and (next==0 or id<next) and this.registry.policy(app).allows(job,4) { next=id }
+            }
+            return next
+        }
+        if op==277 {
+            for app in this.namedApps {
+                if this.registry.id(app)==oid and this.registry.policy(app).allows(job,4) {
+                    label=app.name()
+                    if returnText(job.context,label,511)==1 { return #string.encode(label) }
+                    return 0
+                }
+            }
+            return 0
+        }
+        if op==278 {
+            created=this.execute(job,oid,screen,0)
+            if created.exists() { return this.registry.launchId(created) }
+            return 0
+        }
+        if op==285 {
+            next=0
+            for child in this.active {
+                if child.launcherId==this.registry.id(job) {
+                    id=this.registry.id(child)
+                    if id>oid and (next==0 or id<next) { next=id }
+                }
+            }
+            return next
+        }
+        for child in this.active {
+            if child.launcherId==this.registry.id(job) and this.registry.id(child)==oid {
+                if op==284 { this.finish(child,this.registry,space,3);return 1 }
+                if op==286 {
+                    if child.closing { return 0 };child.paused=true;return 1
+                }
+                if op==287 {
+                    if child.closing { return 0 };child.paused=false;return 1
+                }
+                if child.closing { return 3 }
+                if child.paused { return 2 }
+                return 1
+            }
+        }
+        return 0
     }
     func authorize(registry,actor,slot,level) {
         if slot<0 or slot>65535 or not actor.exists() { return false }
@@ -836,7 +912,7 @@ class Jobs {
                 channel=new TerminalChannel()
                 streams[port]=channel
                 results[port]=-1
-                child=this.load(image,registry,screen,0,registry.id(app))
+                child=this.load(image,registry,screen,0,registry.id(app),"",0,0)
                 if not child.exists() { return 0 }
                 child.parentJob=parent
                 child.port=port
@@ -856,16 +932,16 @@ class Jobs {
         if slot<0 or slot>65535 or this.find(slot).exists() { return false }
         try {
             app=this.application(slot)
-            return this.load(slot,registry,screen,expected,registry.id(app)).exists()
+            return this.load(slot,registry,screen,expected,registry.id(app),"",0,0).exists()
         } catch failure { return false }
     }
-    private func load(slot,registry,screen,expected,applicationId) {
+    private func load(slot,registry,screen,expected,applicationId,label,sessionId,launcher) {
         // Snapshot retrieval (notably policy lookup) can itself allocate.
         // No native resource is acquired until all snapshots exist.
-        try { return this.loadPrepared(slot,registry,screen,expected,applicationId) }
+        try { return this.loadPrepared(slot,registry,screen,expected,applicationId,label,sessionId,launcher) }
         catch failure { return null(Process) }
     }
-    private func loadPrepared(slot,registry,screen,expected,applicationId) {
+    private func loadPrepared(slot,registry,screen,expected,applicationId,label,sessionId,launcher) {
         entries=registry.launchEntries()
         positions=registry.launchPositions()
         names=this.tree.launchNames()
@@ -885,6 +961,9 @@ class Jobs {
         }
         try {
             j=new Process(slot,ctx)
+            if label!="" { j.nameInstance(label);j.nested=true }
+            j.sessionId=sessionId
+            j.launcherId=launcher
             registry.adopt(j)
             assert(registry.policy(j).set(registry.root(),j,1))
             j.applicationId=applicationId
@@ -1115,6 +1194,11 @@ class Jobs {
     }
     private func syscall(t,registry,screen,space,devices) {
         op=native.eventValue(t.context)
+        if (op>=276 and op<=279) or (op>=284 and op<=287) {
+            result=0
+            try { result=this.namedOp(t,op,screen,space) } catch failure { result=0 }
+            t.answer(result);return
+        }
         if op>=280 and op<=283 {
             result=0
             try { result=this.terminalOp(t,op) } catch failure { result=0 }
@@ -1504,7 +1588,7 @@ class Terminal extends . {
         }
         return false
     }
-    func command(actor,reg,tree,jobs,screen,online,peripherals) {
+    func command(actor,reg,tree,jobs,screen,online,peripherals,space) {
         if not reg.resolve(actor,reg.id(this),2).exists() { throw "terminal denied" }
         data=this.line
         this.line=array.fill(0,0)
@@ -1516,6 +1600,18 @@ class Terminal extends . {
         }
         if #this.history>=32 { this.history=array.remove(this.history,0) }
         this.history=array.append(this.history,request)
+        if string.indexOf(request,"kill ")==0 or string.indexOf(request,"pause ")==0 or string.indexOf(request,"resume ")==0 {
+            parts=string.split(request," ")
+            if #parts!=2 { throw "process command requires OID" }
+            io.println(jobs.controlProcess(actor,fieldInteger(parts[1]),parts[0],space))
+            return
+        }
+        if string.indexOf(request,"execgrant ")==0 or string.indexOf(request,"execrevoke ")==0 {
+            parts=string.split(request," ")
+            if #parts!=3 { throw "execgrant processOID applicationName" }
+            io.println(jobs.authorizeNamed(actor,fieldInteger(parts[1]),parts[2],parts[0]=="execgrant"))
+            return
+        }
         if string.indexOf(request,"gui ")==0 {
             io.println(jobs.grantGraphics(actor,fieldInteger(string.slice(request,4,#request))))
             return

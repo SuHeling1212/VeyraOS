@@ -294,6 +294,8 @@ assert(tree.relative(root,hardware,"serial")==screen)
 // Offline boot policy. Only the first live job receives these launch grants.
 foreground=null(Process)
 initialFocus=false
+initialGraphics=false
+initialNamedGrants=""
 initialSlot=-1
 initialInstallation=0
 initialGrants=""
@@ -304,6 +306,11 @@ if initialSlot>=0 {
             if #grantSlot==0 { continue }
             assert(jobs.authorize(registry,initialJob,number(grantSlot),2))
         }
+        for grantName in string.split(initialNamedGrants,",") {
+            if #grantName==0 { continue }
+            if jobs.authorizeNamed(root,registry.id(initialJob),grantName,true)!=1 { io.println("init named grant unavailable") }
+        }
+        if initialGraphics and jobs.grantGraphics(root,registry.id(initialJob))!=1 { io.println("init graphics unavailable") }
         if initialFocus {
             foreground=initialJob
             foreground.focus(true)
@@ -333,7 +340,7 @@ while true {
                 editing=false
                 keyboardEditing=false
                 try {
-                    currentSession.command(root,registry,tree,jobs,screen,storageReady,peripherals)
+                    currentSession.command(root,registry,tree,jobs,screen,storageReady,peripherals,Persistent)
                     if currentSession.active.exists() {
                         foreground=currentSession.active
                         foreground.focus(true)

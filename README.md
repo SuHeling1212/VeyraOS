@@ -562,3 +562,11 @@ s.close()
 普通图形应用也可创建由自身 Process 所有的 Terminal 对象（`.processes.p<OID>.terminal`），通过 `sdk/terminal.vir` 的 `new terminal.Session()`、`execute(source)` 和 `close()` 使用同一原生解释器。每个进程一个私有会话，求值主体是调用者Process而非root；`object(oid)` 只有在该对象对调用者可读时才返回引用。返回值由状态（1成功、2语言错误）及UTF-8文本组成，不泄露到根串口。分块输出可跨511字节和UTF-8字符边界，SDK拼接后解码；前一结果未读完则拒绝覆盖。进程退出自动注销Terminal及其授权关系。底层ABI 280/281/282/283 分别为打开/求值/读取/关闭。
 
 `tests/terminal_service.py` 两个真实EL0应用验证独立变量、拥有对象读取、无权访问根设备及其他进程的Terminal、600字节中文输出跨消息块、关闭/退出后对象与物理页回收。
+
+### 桌面启动与应用管理
+
+新增 `sdk/applications.vir` 让普通EL0程序按获准执行的 Application OID 枚举、查询名称、启动独立实例、检查状态、暂停/恢复与请求终止自身启动的进程。应用定义的名称可见并不授予代码 Binary 读取权；撤销执行权限仅阻止新启动，现有实例仍可由启动者管理。具名进程元信息在注册和调度发布前准备，避免名称更新失败后留下未报告的运行实例。启动配置 `VEYRA_INIT_GRAPHICS=1` 与 `VEYRA_INIT_NAMED_GRANTS=viewer,editor` 只作用于经过安装 ID 校验的首次启动 Process。根可通过 execgrant/execrevoke、gui 和 pause/resume/kill OID 指令控制。
+
+底层 ABI 276/277/278/279：枚举可执行定义/读取获授权名称/启动/查询状态；284/285/286/287：终止请求/枚举自己启动的实例/暂停/恢复。状态0表示不存在或没有对应控制权限；1运行中（应用可能等待或睡眠），2暂停，3正在结束。请使用 SDK 而非依赖内部编号。
+
+桌面项目的启动方法、接口与完整验收探针见 [桌面开发入口](docs/desktop-readiness.zh-CN.md)。`tests/desktop_ready.py` 只验证底层支撑链路，不是实现桌面本身。

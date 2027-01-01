@@ -1,5 +1,6 @@
 """Bind an optional EL0 boot job to one trusted offline installation."""
 import os
+import json
 from pathlib import Path
 import struct
 import sys
@@ -7,6 +8,12 @@ import sys
 focus = os.environ.get("VEYRA_INIT_FOREGROUND", "0")
 if focus not in ("0", "1"):
     sys.exit("expected VEYRA_INIT_FOREGROUND=0 or 1")
+graphics=os.environ.get("VEYRA_INIT_GRAPHICS","0")
+if graphics not in ("0","1"): sys.exit("expected VEYRA_INIT_GRAPHICS=0 or 1")
+named=os.environ.get("VEYRA_INIT_NAMED_GRANTS","")
+labels=named.split(",") if named else []
+if len(set(labels))!=len(labels) or any(not label or len(label)>64 or "." in label or " " in label or label.startswith("launch") or any(ord(ch)<32 or ord(ch)==127 for ch in label) for label in labels):
+    sys.exit("invalid or duplicate named application grant")
 slot = os.environ.get("VEYRA_INIT_SLOT", "")
 grants = os.environ.get("VEYRA_INIT_GRANTS", "")
 # Preserve legacy digit lists. A comma selects decimal slot numbers.
@@ -27,6 +34,8 @@ if not 0 < identity <= 2**63:
     sys.exit("invalid installation ID")
 source = Path(sys.argv[1]).read_text()
 for key, value in {"initialFocus": "true" if focus == "1" else "false",
+                   "initialGraphics": "true" if graphics == "1" else "false",
+                   "initialNamedGrants": json.dumps(named,ensure_ascii=False),
                    "initialSlot": slot, "initialInstallation": str(identity),
                    "initialGrants": '"' + grants + '"'}.items():
     lines = source.splitlines(keepends=True)
