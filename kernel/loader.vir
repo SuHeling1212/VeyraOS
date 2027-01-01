@@ -4,12 +4,14 @@ import "objects.vir"
 import "graph.vir"
 import "drivers.vir"
 
-// One live incarnation per disk slot. Never treat a slot number as authority.
+// Console jobs use disk slots. Nested instances have a parent-local port.
 class Job extends Resource {
     public func persistentActor() { return false }
     context=0
     slot=0
     installation=0
+    port=-1
+    nested=false
     paused=false
     quantum=62500
     state=null(Resource)
@@ -97,6 +99,7 @@ class Job extends Resource {
         this.childResult=array.fill(10,0)
         this.pages=array.fill(257,0)
         this.slot=index
+        this.port=index
         this.context=handle
         this.installation=native.installation()
     }
@@ -279,37 +282,63 @@ class Jobs {
     private func notifyParent(j,status) {
         if not j.parentJob.exists() { return }
         parent=j.parentJob
-        parent.childResult[j.slot]=status
+        parent.childResult[j.port]=status
         for item in this.threads {
-            if item.job==parent and item.waitSlot==j.slot {
+            if item.job==parent and item.waitSlot==j.port {
                 item.waitSlot=-1
-                parent.childResult[j.slot]=0
+                parent.childResult[j.port]=0
                 item.answer(status)
                 return
             }
         }
     }
     func find(slot) {
-        for j in this.active { if j.slot==slot { return j } }
+        for j in this.active { if not j.nested and j.slot==slot { return j } }
         return null(Job)
+    }
+    private func attachedTo(parent,port) {
+        for child in this.active {
+            if child.parentJob==parent and child.port==port and child.output.exists() { return child }
+        }
+        return null(Job)
+    }
+    private func openTerminal(parent,image,registry,screen) {
+        if not registry.policy(this.executables[image]).allows(parent,2) { return 0 }
+        for (port=0;port<10;port++) {
+            if parent.childResult[port]!=0 { continue }
+            if parent.streams[port].exists() and parent.streams[port].ready() { continue }
+            child=this.load(image,registry,screen,0)
+            if not child.exists() { return 0 }
+            child.parentJob=parent
+            child.port=port
+            child.nested=true
+            child.output=new TerminalChannel()
+            parent.streams[port]=child.output
+            parent.childResult[port]=-1
+            return port+1
+        }
+        return 0
     }
     func start(slot,registry,screen) {
         return this.startBound(slot,registry,screen,0)
     }
     func startBound(slot,registry,screen,expected) {
         if this.find(slot).exists() { return false }
+        return this.load(slot,registry,screen,expected).exists()
+    }
+    private func load(slot,registry,screen,expected) {
         ctx=native.taskCreate()
-        if ctx==0 { return false }
+        if ctx==0 { return null(Job) }
         if native.loadApp(ctx,slot)!=1 or (expected!=0 and native.installation()!=expected) {
             assert(native.taskRelease(ctx)==1)
-            return false
+            return null(Job)
         }
         j=new Job(slot,ctx)
         registry.adopt(j)
         assert(registry.policy(screen).set(registry.root(),j,2))
         this.active=array.append(this.active,j)
         this.threads=array.append(this.threads,new Thread(j,ctx,0))
-        return true
+        return j
     }
     func status(j) {
         if j.paused { return "paused" }
@@ -378,7 +407,7 @@ class Jobs {
         // Only attached jobs are scoped to their parent. Ordinary jobs survive.
         for (slot=0;slot<10;slot++) {
             if j.streams[slot].exists() and j.childResult[slot]==-1 {
-                attached=this.find(slot)
+                attached=this.attachedTo(j,slot)
                 if attached.exists() and attached.parentJob==j { this.finish(attached,registry,space,3) }
             }
         }
@@ -484,12 +513,18 @@ class Jobs {
             else { t.answer(0) }
         }
         else if op>=140 and op<160 {
-            target=this.find(op%10)
+            target=this.attachedTo(t.job,op%10)
             if not target.exists() or target.parentJob!=t.job or not target.output.exists() { t.answer(0); return }
             if op>=150 { this.finish(target,registry,space,3); t.answer(1); return }
             if not t.job.messageReady() { t.answer(0); return }
             key=native.messageRead(t.job.context,1)
             if key<=255 and target.key(key) { t.answer(1) }
+            else { t.answer(0) }
+        }
+        else if op>=170 and op<180 { t.answer(this.openTerminal(t.job,op-170,registry,screen)) }
+        else if op>=180 and op<190 {
+            instance=this.attachedTo(t.job,op-180)
+            if instance.exists() { t.answer(registry.id(instance)) }
             else { t.answer(0) }
         }
         else if op>=65536 { this.join(t,op-65536) }
