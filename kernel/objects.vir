@@ -52,7 +52,7 @@ class Resource {
         if this.readers!=0 { return false }
         this.heldText=""
         this.heldFields=[""]
-        this.changed()
+        this.epoch.touch()
         return true
     }
     func diskText() {
@@ -74,13 +74,17 @@ class Resource {
     public func persistentActor() { return true }
     private epoch=new Epoch()
     func observe(clock) { this.epoch=clock }
-    func changed() { this.epoch.touch() }
+    private sequence=0
+    func revision() { return this.sequence }
+    func revised() { this.sequence++ }
+    func changed() { this.revised(); this.epoch.touch() }
     private stable=0
     private payload=""
     func identity() { return this.stable }
     func identify(id) { assert(this.stable==0 and id>0); this.stable=id }
     func text() { return this.payload }
-    func edit(text) { this.payload=text; this.changed() }
+    func edit(text) { if this.payload==text { return }
+        this.payload=text; this.changed() }
     func restoreCount(value) { this.counter=value; this.changed() }
     func links() { return this.children }
     private label=""
@@ -133,7 +137,7 @@ class Policy {
             if this.grants[i].actor==actor {
                 this.grants=array.remove(this.grants,i)
                 if not retiring { actor.forgetTarget(this.target) }
-                if actor.persistentActor() { this.target.changed() }
+                if actor.persistentActor() { this.target.changed() } else { this.target.revised() }
                 return
             }
         }
@@ -147,14 +151,14 @@ class Policy {
             if grant.actor==actor {
                 if grant.level!=level {
                     grant.level=level
-                    if actor.persistentActor() { this.target.changed() }
+                    if actor.persistentActor() { this.target.changed() } else { this.target.revised() }
                 }
                 return true
             }
         }
         this.grants=array.append(this.grants,new Grant(actor,level))
         actor.rememberTarget(this.target)
-        if actor.persistentActor() { this.target.changed() }
+        if actor.persistentActor() { this.target.changed() } else { this.target.revised() }
         return true
     }
     // Registry retirement only. The dying actor's entire list is discarded.
@@ -189,6 +193,21 @@ class Policy {
         this.target.changed()
         return true
     }
+}
+// Detached snapshot. No live references or ACL enumeration.
+class ResourceInfo {
+    oid=0
+    stableId=0
+    label=""
+    kind=""
+    ownerId=0
+    access=0
+    revision=0
+    persistent=false
+    // No trusted wall clock yet. Zero is unspecified when timeKnown is false.
+    timeKnown=false
+    createdAt=0
+    modifiedAt=0
 }
 class Entry {
     oid=0
@@ -251,6 +270,38 @@ class Registry {
         if not entry.policy.allows(actor,required) { return missing }
         return entry.target
     }
+    func metadata(actor,oid) {
+        absent=null(ResourceInfo)
+        if not this.contains(actor) { return absent }
+        obj=this.resolve(actor,oid,1)
+        if not obj.exists() { return absent }
+        acl=this.policy(obj)
+        info=new ResourceInfo()
+        info.oid=oid
+        info.stableId=obj.identity()
+        info.persistent=info.stableId>0
+        info.label=obj.name()
+        info.kind=obj.storedType()
+        info.revision=obj.revision()
+        info.access=1
+        if acl.allows(actor,2) { info.access=2 }
+        if acl.allows(actor,3) {
+            info.access=3
+            info.ownerId=this.id(acl.holder())
+        }
+        return info
+    }
+    // Return all visible matches. Callers must resolve again before acting.
+    func namedIds(actor,label) {
+        ids=array.fill(0,0)
+        if not this.contains(actor) { return ids }
+        for entry in this.entries {
+            if entry.policy.allows(actor,1) and entry.target.name()==label {
+                ids=array.append(ids,entry.oid)
+            }
+        }
+        return ids
+    }
     func retire(actor,obj) {
         oid=this.id(obj)
         if oid<=1 { return false }
@@ -297,6 +348,7 @@ class ObjectTree {
         key=string(p)+"."+name
         if map.contains(this.names,key) and this.registry.live(this.names[key]) { return false }
         this.names[key]=c
+        parent.revised()
         return true
     }
     func unlink(by,parent,name) {
@@ -305,6 +357,7 @@ class ObjectTree {
         key=string(p)+"."+name
         if not map.contains(this.names,key) { return false }
         this.names=map.remove(this.names,key)
+        parent.revised()
         return true
     }
     func lookup(by,path) {
