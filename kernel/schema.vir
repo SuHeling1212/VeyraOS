@@ -2,7 +2,7 @@ import "objects.vir"
 
 // Restore only explicitly registered types. Constructors must be side-effect free.
 // A retired graph2 schema is inert. Preserve the wire fields across checkpoints.
-class ArchivedRecord extends Resource {
+class ArchivedRecord extends . {
     private tag=""
     private data=[""]
     init(name,tag,data) {
@@ -41,7 +41,7 @@ func exactScalar(text) {
     if bottom<=0 { throw "invalid denominator" }
     return top/bottom
 }
-class Data extends Resource {
+class Data extends . {
     init(name) { super(name) }
 }
 class Binary extends Data {
@@ -139,7 +139,7 @@ func collection(kind,name) {
 func collectionType(kind) { return kind=="Value" or kind=="Array" or kind=="Map" or kind=="Object" }
 func dataType(kind) { return collectionType(kind) or kind=="String" or kind=="Number" or kind=="Boolean" or kind=="Binary" }
 func emptyData(kind,name) {
-    result=null(Resource)
+    result=null(.)
     if kind=="String" { result=new String("") }
     else if kind=="Number" { result=new Number(name,0) }
     else if kind=="Boolean" { result=new Boolean(name,false) }
@@ -155,13 +155,13 @@ class String extends Value {
     }
 }
 func graphType(kind) {
-    return dataType(kind) or kind=="ArchivedRecord" or kind=="Resource"
+    return dataType(kind) or kind=="ArchivedRecord" or kind=="." or kind=="Resource"
 }
 func instantiate(kind,name,input) {
     // K19 tags are accepted only at the disk boundary.
     if kind=="Document" { kind="Object" }
     if kind=="AppRecord" { kind="String" }
-    obj=null(Resource)
+    obj=null(.)
     if kind=="Number" or kind=="Boolean" {
         if input.get()!="1" or input.get()!="value" { throw "invalid scalar" }
         scalarType=input.get()
@@ -172,7 +172,7 @@ func instantiate(kind,name,input) {
         return obj
     }
     if kind=="Binary" { obj=new Binary(name,input.getBytes()); return obj }
-    if kind=="Resource" { obj=new Resource(name) }
+    if kind=="." or kind=="Resource" { obj=new .(name) }
     else if kind=="User" {
         if input.get()!="2" { throw "invalid archived record" }
         data=array.fill(6,"")

@@ -1,7 +1,7 @@
 import "objects.vir"
 class ProbeContext {
     private context=0
-    actor=null(Resource)
+    actor=null(.)
     done=false
     fault=false
     slices=0

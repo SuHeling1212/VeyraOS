@@ -33,6 +33,55 @@ def latest():
         found.append((gen,start))
     return max(found)
 
+def legacy_node_tags():
+    """Manufacture the exact old graph3 type tags, keeping IDs/edges/CRC."""
+    raw=bytearray(disk.read_bytes())
+    changed=0
+    for bank in range(2):
+        start=(64+32*bank)*4096
+        buf=raw[start:start+131072]
+        magic,gen,end,crc=struct.unpack_from('<4I',buf)
+        if magic!=0x31525956 or end<16 or zlib.crc32(buf[:12]+buf[16:end])!=crc:
+            continue
+        pos=16
+        records=[]
+        def get():
+            nonlocal pos
+            size,=struct.unpack_from('<H',buf,pos)
+            pos+=2
+            value=bytes(buf[pos:pos+size])
+            pos+=size
+            return value
+        def put(value):
+            records.append(struct.pack('<H',len(value))+value)
+        assert get()==b'graph3'
+        put(b'graph3')
+        put(get())
+        count=get()
+        put(count)
+        for _ in range(int(count)):
+            kind=get()
+            if kind==b'.':
+                put(b'Resource')
+                changed+=1
+            else:
+                put(kind)
+            put(get()) # name
+            fields=get()
+            put(fields)
+            if kind!=b'Binary':
+                for _ in range(3*int(fields)): put(get())
+            for _ in range(3): put(get()) # stable id, text, count
+        payload=b''.join(records)+buf[pos:end]
+        assert len(payload)+16<=131072
+        header=bytearray(buf[:16])
+        struct.pack_into('<I',header,8,16+len(payload))
+        struct.pack_into('<I',header,12,zlib.crc32(header[:12]+payload))
+        raw[start:start+16+len(payload)]=header+payload
+    assert changed>0
+    disk.write_bytes(raw)
+    print('legacy node records rewritten:',changed,flush=True)
+
 with tempfile.TemporaryDirectory() as tmp:
     disk=Path(tmp)/'disk.raw'
     env=dict(os.environ,VEYRA_DISK=str(disk))
@@ -59,6 +108,8 @@ with tempfile.TemporaryDirectory() as tmp:
         # A new installation in the same slot has no implicit access to its predecessor.
         sp.run(["python3","tools/install.py",str(disk),"0",str(app)],check=True)
         boot(0)
+        legacy_node_tags()
+        boot(1) # previous installation counter and all old node identities survive
         print("graph identity, ACL, writeback and rollback OK")
     finally:
         sp.run(['./build.sh'],check=True)

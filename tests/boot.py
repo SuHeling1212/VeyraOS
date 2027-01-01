@@ -60,7 +60,7 @@ with tempfile.TemporaryDirectory() as tmp:
             assert query('=x=12; y=x**2; y-1')==b'143'
             assert query('=x',b';')==b'unbound variable'
             assert query('=x/3')==b'4'
-            assert query('.devices').startswith(b'Resource devices #')
+            assert query('.devices').startswith(b'. devices #')
             assert query('call name')==b'devices'
             assert query('serial').startswith(b'Serial output #')
             assert query('.terminals.secondary',b';').startswith(b'Terminal secondary #')

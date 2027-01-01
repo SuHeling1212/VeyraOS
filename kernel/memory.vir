@@ -1,5 +1,5 @@
 import "objects.vir"
-class Memory extends Resource {
+class Memory extends System {
     init() { super("memory") }
     public func persistentActor() { return false }
     public func archivedFields() {
@@ -26,7 +26,7 @@ class Frame extends Memory {
 class Channel {
     private frame=new Frame()
     private policy=null(Policy)
-    private peers=array.empty(Resource)
+    private peers=array.empty(.)
     private contexts=[]
     init(policy) {
         this.policy=policy

@@ -10,11 +10,11 @@ class WriteTicket {
 class Graph {
     private registry=null(Registry)
     private tree=null(ObjectTree)
-    private mount=null(Resource)
+    private mount=null(.)
     private roots={}
     // Only leaf paths are durable. Rebuild shared directory prefixes at mount.
     private prefixes={}
-    private folders=array.empty(Resource)
+    private folders=array.empty(.)
     private vacancies=[]
     private func validatePath(path) {
         if #path==0 or this.has(path) or map.contains(this.prefixes,path) { throw "path occupied" }
@@ -72,14 +72,14 @@ class Graph {
             assert(this.tree.unlink(admin,chain[depth-1],parts[depth-1]))
             vacant=this.prefixes[names[depth]]
             this.vacancies=array.append(this.vacancies,vacant)
-            this.folders[vacant]=null(Resource)
+            this.folders[vacant]=null(.)
             this.prefixes=map.remove(this.prefixes,names[depth])
             assert(this.registry.retire(admin,chain[depth]))
             depth--
         }
         return true
     }
-    private objects=array.empty(Resource)
+    private objects=array.empty(.)
     private sequence=0
     private generation=0
     private epoch=new Epoch()
@@ -108,7 +108,7 @@ class Graph {
         if this.epoch.version!=this.written { this.checkpoint() }
     }
     func entry(name) {
-        if not this.has(name) { return null(Resource) }
+        if not this.has(name) { return null(.) }
         return this.ref(this.roots[name])
     }
     init(registry,tree) {
@@ -276,7 +276,7 @@ class Graph {
         for dead in expired { assert(this.unlink(dead)) }
         old=this.objects
         previous=this.roots
-        this.objects=array.empty(Resource)
+        this.objects=array.empty(.)
         this.roots={}
         try {
             for key in previous {
@@ -316,7 +316,7 @@ class Graph {
             output.put(string(obj.diskCount()))
         }
         for item in this.objects {
-            edges=array.empty(Resource)
+            edges=array.empty(.)
             for edge in item.links() {
                 if edge.exists() { edges=array.append(edges,edge) }
             }

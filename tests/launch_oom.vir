@@ -18,4 +18,14 @@ for phase in [1,2,3,4] {
 }
 jobs.failLaunchAt(5)
 assert(jobs.start(0,registry,screen))
+running=jobs.find(0)
+assert(running.executionState()=="active" and running.isActive())
+mainThread=tree.relative(root,running,"t"+string(running.context))
+assert(readField(mainThread,"executionState")=="ready")
+assert(readField(mainThread,"active")=="true")
+running.paused=true
+assert(running.executionState()=="paused" and not running.isActive())
+assert(readField(mainThread,"executionState")=="paused")
+assert(readField(mainThread,"active")=="false")
+running.paused=false
 io.println("launch rollback verified")

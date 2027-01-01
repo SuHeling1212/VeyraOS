@@ -68,6 +68,15 @@ assert(CPU.invoke(26)==1)
                 print(line,reply,flush=True)
                 return reply
             assert int(command(f'install demo 3 {installation}'))>0
+            assert command('.classes.rootType').startswith(b'Class . #')
+            assert command('field base')==b''
+            assert command('.classes.Terminal').startswith(b'Class Terminal #')
+            assert command('field base')==b'.'
+            assert command('.classes.Process').startswith(b'Class Process #')
+            assert command('field base')==b'Execution'
+            assert command('.applications.demo').startswith(b'Application demo #')
+            assert command('field executionState')==b'defined'
+            assert command('field active')==b'false'
             assert command(f'install demo 3 {installation}')==b'0'
             assert int(command(f'install stale 3 {installation+1}'))>0
             assert command('run stale')==b'launch failed'

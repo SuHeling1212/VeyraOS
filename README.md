@@ -113,7 +113,7 @@ EL1 创建唯一的 Registry。根对象 OID 为 1，启动时第二个对象为
 
 测试客户端用 CPU.request(2 ** 63 + oid) 在当前进程选择目标，低半区沿用 K7 数值上报。内核按实际调度的主体检查权限。进程只保存编号，输出时重新解析并核对设备策略，不能用另一个可写对象替代串口。readable 和 writableTarget 只记录选择时的测试结果，不作为权限凭据。客户端并未获得 EL1 引用。
 
-范围限于内核注册的 Resource。普通 Virel 实例不会自动提升。K9 的 OID 不跨重启。磁盘任务的 Process 在启动时登记，退出时统一注销。tests/registry.vir 循环检查 1024 个对象的注销、失效编号和位置更新。
+范围限于内核注册的 . 节点。普通 Virel 实例不会自动提升。K9 的 OID 不跨重启。磁盘任务的 Process 在启动时登记，退出时统一注销。tests/registry.vir 循环检查 1024 个对象的注销、失效编号和位置更新。
 
 ## K10 到 K15
 
@@ -160,7 +160,7 @@ arch/arm64/virt.h 负责板级设备映射、代码装载映射、动态上下�
 
 ```text
 doc=new String("一份文档") at Persistent.Memo
-shared=new Resource("shared")
+shared=new .("shared")
 doc.link(shared)
 doc.link(shared)
 shared.link(doc)
@@ -168,11 +168,11 @@ Persistent.sync()
 assert(tree.lookup(root,"Persistent.Memo")==doc)
 ```
 
-- publish 立即提交，重名拒绝。内核同步快照时，仍被应用打开的值保留上次落盘的内容。旧计数接口 1 和 2 使用单独的 Resource，继续支持显式同步。
-- Graph 保留独立的跨启动 identity()，运行时 OID 仍只在本次启动有效。先恢复所有实例，再连接引用、授权和所有者。稳定身份、公开标量、Resource 内部状态、link 关系和 Policy 写入同一代快照。
+- publish 立即提交，重名拒绝。内核同步快照时，仍被应用打开的值保留上次落盘的内容。旧计数接口 1 和 2 使用单独的 . 节点，继续支持显式同步。
+- Graph 保留独立的跨启动 identity()，运行时 OID 仍只在本次启动有效。先恢复所有实例，再连接引用、授权和所有者。稳定身份、公开标量、根节点基类内部状态、link 关系和 Policy 写入同一代快照。
 - Persistent.unlink 取消名称。同步从剩余根追踪子对象、所有者和授权主体，未到达的对象不写入新一代。旧副本可能仍含这些对象，内存注册表另行管理。
 - 不改变数据时不重写快照。更新时先写备用区数据并刷新，再写含代号、校验值和长度的首块并刷新。这里采用整图快照，未实现增量日志。
-- 支持 Resource、String 和带标量字段的 Object。通过 link 表达共享或循环关系。未自动序列化任意私有字段、集合字段、函数或执行上下文。支持多段挂载名，旧 Store 记录未自动转换成 Graph。
+- 支持 .、String 和带标量字段的 Object。通过 link 表达共享或循环关系。未自动序列化任意私有字段、集合字段、函数或执行上下文。支持多段挂载名，旧 Store 记录未自动转换成 Graph。
 - 控制台加载的程序调用 CPU.invoke(1) 读、CPU.invoke(2) 加一，成功返回值加一，失败返回零。计数对象按槽号和安装实例分配，退出撤销临时主体。重新安装会产生新标识，旧数据仍保留。该标识只用于区分受信任的离线安装，不用于验证镜像来源。
 - python3 tests/graph.py 验证多块图、循环、别名、类型、权限、自动写回、损坏回退和重装隔离。在专用测试镜像操作，不会修改默认对象盘。
 
@@ -489,3 +489,12 @@ Virel 的实验性 EL1 分配失败现可抛出无需再分配内存的 `kernel 
 进程、线程、应用目录注册及子终端端口的创建先准备所有可能分配内存的状态，再发布运行队列与父子关系；EL1 分配失败时直接恢复原对象表、路径表、授权列表和相关元信息，释放实际已分配的 native 上下文。已耗用的 OID 不回退。回滚本身不执行需要分配内存的反向注册操作。测试 `tests/launch_oom.py` 在临时构建中注入真正超出 320 MiB 物理 RAM 的 384 MiB 数组申请，覆盖已加载进程、已注册对象、已授权控制台、线程入队前和子线程启动的五个失败点；完整验证对象数、版本、物理页、重试及退出后物理页归零。未覆盖其他任意系统调用或持久化事务，尚不等于通用内核内存耗尽恢复。
 
 每轮调度的临时线程引用与返回事件放在启动时按 CPU 数和既有时间片预算建立的可复用 `DispatchSlot` 中；不再反复分配或复制 batch/result 数组，处理事件前释放对应临时强引用。此空间仅是每轮既有 dispatch 预算（单核 1、四核 16），不是进程或线程数量限制。设备、系统调用与退出路径中的其他分配仍需分别处理；EL1 仍以 CPU0 等待批次结束作为映射与资源回收的安全边界。
+
+
+## 根节点类型与四个独立分支
+
+`class .` 是 Virel 中实际声明的系统节点根类型（不是一个称为 Resource 的别名）。`Data`、`Device`、`Execution`、`System` 直接继承它，但不是所有对象必须属于这四类。`Terminal`、`Network`、`ImageRef` 等直接继承 `.`。根实例仍是唯一注册 OID=1 的 `Root : System`，路径为 `.`；类型本身不是根实例。`.classes.rootType` 为名称为 `.` 的类描述对象，避免把类型名与路径分隔符混淆。普通内核实现辅助类不被强制继承或注册为系统节点。
+
+`Execution` 的共同只读方法为 `executionState()` 和 `isActive()`，可在终端使用 `field executionState` 与 `field active` 查看。Application 是执行定义，Process 和 Thread 是实例；启动、暂停、结束、等待依旧由有权限的调度接口执行，而不暴露无权限的通用操作。Application 的状态为 defined、active=false；Process 的 active 表示未结束且未暂停；Thread ready/waiting/paused/exited/failed 表示调度可观察状态，并不把 ready 误称正在占用 CPU。
+
+旧版根描述中的 Resource 名称和经过验证的旧 manifest 只在磁盘边界接受，挂载成功后重写为 System 根描述；旧 graph2/graph3 的 Resource 数据节点读为实际 `.` 类型，并在后续同步时自然保存新类型名。未知根描述仍拒绝加载。

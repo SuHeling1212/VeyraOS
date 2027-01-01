@@ -1,7 +1,7 @@
 import "objects.vir"
 
 // EL1-only endpoints. Concrete drivers share the same dispatch interface.
-class Device extends Resource {
+class Device extends . {
     init(label) { super(label) }
     public func persistentActor() { return false }
     func ready() { return false }
@@ -96,12 +96,12 @@ class NetworkDevice extends Device {
     init() { super("network") }
     func ready() { return true }
 }
-class Network extends Resource {
+class Network extends . {
     init() { super("network") }
 }
 // A disk image reference is private to the loader. Granting launch access
 // never grants access to the backing record.
-class ImageRef extends Resource {
+class ImageRef extends . {
     slot=0
     expected=0
     init(index,installation) {
@@ -111,10 +111,11 @@ class ImageRef extends Resource {
     }
     public func persistentActor() { return false }
 }
-class Application extends Resource {
+class Application extends Execution {
     private image=null(ImageRef)
     init(label,image) { super(label); this.image=image }
     func code() { return this.image }
+    public func executionState() { return "defined" }
     public func persistentActor() { return false }
 }
 class Input extends Device {
@@ -167,7 +168,7 @@ class Peripherals {
     func discover(ports,reg,tree,devices) {
         for port in ports {
             kind=native.peripheralInit(port)
-            item=null(Resource)
+            item=null(.)
             if kind==1 { this.keyboard=new Keyboard(); item=this.keyboard }
             if kind==2 { this.mouse=new Mouse(); item=this.mouse }
             if kind==3 { this.display=new Display(); item=this.display }

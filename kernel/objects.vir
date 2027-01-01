@@ -11,10 +11,10 @@ class RegistryKey {
         return -1
     }
 }
-class Resource {
+class . {
     private domain=null(RegistryKey)
     private runtimeId=0
-    private targets=array.empty(Resource)
+    private targets=array.empty(.)
     func registerAt(key,oid) {
         assert(not this.domain.exists() and oid>0)
         this.domain=key
@@ -140,7 +140,7 @@ class Resource {
     private counter=0
     public func count() { return this.counter }
     func bump() { this.counter++; this.changed(); return this.counter }
-    private children=array.empty(Resource)
+    private children=array.empty(.)
     init(name) { this.label=name }
     func bindLabel(name) {
         assert(this.stable==0 and this.label=="")
@@ -150,27 +150,44 @@ class Resource {
     func link(child) { this.children=array.append(this.children,child); this.changed() }
     public func child(index) { return this.children[index] }
 }
-class Root extends Resource {
+// A category, not a requirement for every node. Terminal and other
+// interaction nodes may derive directly from ".".
+class Execution extends . {
+    init(name) { super(name) }
+    public func executionState() { return "inactive" }
+    public func isActive() { return false }
+    public func archivedFields() {
+        active="0"
+        if this.isActive() { active="1" }
+        return ["executionState","string",this.executionState(),"active","boolean",active]
+    }
+    public func persistentActor() { return false }
+}
+class System extends . {
+    init(name) { super(name) }
+}
+class Root extends System {
     init() { super(".") }
 }
-class Class extends Resource {
+class Class extends System {
     private baseName=""
     init(name,base) { super(name); this.baseName=base }
     public func base() { return this.baseName }
+    public func archivedFields() { return ["base","string",this.baseName] }
     public func persistentActor() { return false }
 }
 class Grant {
-    actor=null(Resource)
+    actor=null(.)
     level=0
     init(actor,level) { this.actor=actor; this.level=level }
 }
 // One policy per registered target. Never infer authority from containment.
 class Policy {
-    private target=null(Resource)
-    private owner=null(Resource)
+    private target=null(.)
+    private owner=null(.)
     private grants=array.empty(Grant)
     // Only the registry creates policies, always with its own root.
-    private admin=null(Resource)
+    private admin=null(.)
     init(target,owner) { this.target=target; this.owner=owner; this.admin=owner }
     public func allows(actor,required) {
         if not this.target.exists() or not actor.exists() { return false }
@@ -264,7 +281,7 @@ class ResourceInfo {
 }
 class Entry {
     oid=0
-    target=null(Resource)
+    target=null(.)
     policy=null(Policy)
     init(obj,owner,oid) {
         this.oid=oid
@@ -278,7 +295,7 @@ class Registry {
     private entries=array.empty(Entry)
     private positions={}
     private last=0
-    private system=null(Resource)
+    private system=null(.)
     init() {
         this.system=new Root()
         this.system.registerAt(this.key,1)
@@ -288,7 +305,7 @@ class Registry {
     }
     func enableClock() { this.key.rtc=true }
     func root() { return this.system }
-    func create(name) { return this.adopt(new Resource(name)) }
+    func create(name) { return this.adopt(new .(name)) }
     func adopt(obj) {
         if this.contains(obj) { return obj }
         this.last++
@@ -331,7 +348,7 @@ class Registry {
         return map.contains(this.positions,key) and this.entries[this.positions[key]].target.exists()
     }
     func resolve(actor,oid,required) {
-        missing=null(Resource)
+        missing=null(.)
         if oid<1 or oid>this.last or math.floor(oid)!=oid { return missing }
         if required!=1 and required!=2 and required!=3 { return missing }
         if not this.live(oid) { return missing }
@@ -438,8 +455,9 @@ class ObjectTree {
         return this.relative(by,this.registry.root(),path)
     }
     func relative(by,start,path) {
-        missing=null(Resource)
+        missing=null(.)
         if #path==0 or not this.registry.contains(by) { return missing }
+        current=null(.)
         current=start
         if string.slice(path,0,1)=="." {
             current=this.registry.root()

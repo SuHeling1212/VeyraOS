@@ -27,7 +27,7 @@ def reject(data):
 
 
 classes = sorted(pair for src in Path('kernel').glob('*.vir')
-                 for pair in re.findall(r'^class (\w+)(?: extends (\w+))?', src.read_text(), re.M))
+                 for pair in re.findall(r'^class ([\w.]+)(?: extends ([\w.]+))?', src.read_text(), re.M))
 manifest = ','.join(name + (':' + base if base else '') for name, base in classes).encode()
 with tempfile.TemporaryDirectory() as folder:
     disk = Path(folder) / 'root.raw'
@@ -35,16 +35,26 @@ with tempfile.TemporaryDirectory() as folder:
     run_boot()
     clean = disk.read_bytes()
     first = clean[8192:12288]
-    definition = re.search(rb"class Root extends Resource \{.*?\n\}",
+    definition = re.search(rb"class Root extends System \{.*?\n\}",
                            Path("kernel/objects.vir").read_bytes(), re.S)[0]
     assert definition in first
     assert first == clean[12288:16384] and manifest in first
     run_boot()
     assert disk.read_bytes() == clean
-    old_manifest = re.search(rb'func integrationTypes\(\) \{\s*return "([^"]+)"', Path('kernel/bootstrap.vir').read_bytes())[1]
-    pos=first.index(manifest)
+    old_manifest = re.search(rb'func preDotTypes\(\) \{\s*return "([^"]+)"', Path('kernel/bootstrap.vir').read_bytes())[1]
     end,=struct.unpack_from('<I',first,8)
-    payload=first[16:pos-2]+struct.pack('<H',len(old_manifest))+old_manifest+first[pos+len(manifest):end]
+    fields=[]
+    pos=16
+    while pos<end:
+        size,=struct.unpack_from('<H',first,pos)
+        pos+=2
+        fields.append(first[pos:pos+size])
+        pos+=size
+    assert len(fields)==9 and fields[2]==b'System'
+    fields[2]=b'Resource'
+    fields[5]=definition.replace(b'extends System',b'extends Resource')
+    fields[6]=old_manifest
+    payload=b''.join(struct.pack('<H',len(f))+f for f in fields)
     historical=bytearray(4096)
     historical[:16]=first[:16]
     historical[16:16+len(payload)]=payload
@@ -63,7 +73,7 @@ with tempfile.TemporaryDirectory() as folder:
     reject(damaged)
     # A recomputed CRC must not permit a different type to become root.
     forged = bytearray(first)
-    offset = forged.index(b'Root extends Resource')
+    offset = forged.index(b'Root extends System')
     forged[offset:offset + 4] = b'Fake'
     end, = struct.unpack_from('<I', forged, 8)
     struct.pack_into('<I', forged, 12, zlib.crc32(forged[:12] + forged[16:end]))

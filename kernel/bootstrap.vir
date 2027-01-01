@@ -3,7 +3,8 @@ import "store.vir"
 
 // Disk data never supplies authority, native pointers or executable methods.
 // A root descriptor must match this kernel before any graph can be mounted.
-func rootDefinition() { return "class Root extends Resource {\n    init() { super(\".\") }\n}" }
+func legacyRootDefinition() { return "class Root extends Resource {\n    init() { super(\".\") }\n}" }
+func rootDefinition() { return "class Root extends System {\n    init() { super(\".\") }\n}" }
 
 class Bootstrap {
     private repair=[false,false]
@@ -29,15 +30,18 @@ class Bootstrap {
             }
             input=new Stream()
             input.limit=native.diskEnd()
-            if input.get()!="VeyraRoot1" or input.get()!="Root" or input.get()!="Resource" or input.get()!="." or input.get()!="1" {
-                throw "invalid root descriptor"
-            }
-            if input.get()!=rootDefinition() { throw "invalid root definition" }
+            if input.get()!="VeyraRoot1" or input.get()!="Root" { throw "invalid root descriptor" }
+            base=input.get()
+            if input.get()!="." or input.get()!="1" { throw "invalid root descriptor" }
+            definition=input.get()
             schema=input.get()
-            if schema!=kernelTypes() and schema!=legacyTypes() and schema!=previewTypes() and schema!=integrationTypes() { throw "incompatible kernel classes" }
+            oldSchema=schema==legacyTypes() or schema==previewTypes() or schema==integrationTypes() or schema==preDotTypes()
+            oldRoot=base=="Resource" and definition==legacyRootDefinition() and oldSchema
+            newRoot=base=="System" and definition==rootDefinition() and schema==kernelTypes()
+            if not oldRoot and not newRoot { throw "incompatible kernel root or classes" }
             this.types=kernelTypes()
-            // Upgrade a validated descriptor only after both older stores mount.
-            if schema!=kernelTypes() { this.repair[bank-2]=true }
+            // Upgrade only after validated older stores mount.
+            if oldRoot { this.repair[bank-2]=true }
             body=input.get()
             count=number(input.get())
             if input.pos!=input.limit or count<0 or math.floor(count)!=count { throw "invalid root state" }
@@ -60,7 +64,7 @@ class Bootstrap {
             out=new Stream()
             out.put("VeyraRoot1")
             out.put(root.type())
-            out.put("Resource")
+            out.put("System")
             out.put(root.name())
             out.put("1")
             out.put(rootDefinition())
@@ -85,8 +89,12 @@ func integrationTypes() {
     return "Application:Resource,ArchivedRecord:Resource,Board,Bootstrap,Channel,Class:Resource,Device:Resource,Devices,Disk:Device,Display:Device,Driver:Device,Entry,Epoch,Frame:Memory,Grant,Graph,Jobs,Keyboard:Input,Memory:Resource,Mouse:Input,Network:Resource,NetworkDevice:Device,Note,ObjectTree,Policy,ProbeContext,Process:Resource,Registry,RegistryKey,Resource,Root:Resource,Scheduler,Selection,Serial:Driver,Store,Stream,String:Value,TerminalChannel,Thread:Resource,Value:Data,WallClock:Driver,WriteTicket,ValuePacket,Arithmetic,Array:Value,Map:Value,Number:Data,Boolean:Data,Binary:Data,Completion,Data:Resource,ImageRef:Resource,Input:Device,Peripherals,ResourceInfo,RunQueue,Terminal:Resource"
 }
 
-func kernelTypes() {
+func preDotTypes() {
     return "Application:Resource,ArchivedRecord:Resource,Arithmetic,Array:Value,Binary:Data,Board,Boolean:Data,Bootstrap,Channel,Class:Resource,Completion,Data:Resource,Device:Resource,Devices,Disk:Device,Display:Device,Driver:Device,Entry,Epoch,Frame:Memory,Grant,Graph,ImageRef:Resource,Input:Device,Jobs,Keyboard:Input,Map:Value,Memory:Resource,Mouse:Input,Network:Resource,NetworkDevice:Device,Note,Number:Data,Object:Value,ObjectTree,Peripherals,Policy,ProbeContext,Process:Resource,Registry,RegistryKey,Resource,ResourceInfo,Root:Resource,RunQueue,Scheduler,Selection,Serial:Driver,Store,Stream,String:Value,Terminal:Resource,TerminalChannel,Thread:Resource,Value:Data,ValuePacket,WallClock:Driver,WriteTicket"
+}
+
+func kernelTypes() {
+    return ".,Application:Execution,ArchivedRecord:.,Arithmetic,Array:Value,Binary:Data,Board,Boolean:Data,Bootstrap,Channel,Class:System,Completion,Data:.,Device:.,Devices,Disk:Device,DispatchSlot,Display:Device,Driver:Device,Entry,Epoch,Execution:.,Frame:Memory,Grant,Graph,ImageRef:.,Input:Device,Jobs,Keyboard:Input,Map:Value,Memory:System,Mouse:Input,Network:.,NetworkDevice:Device,Note,Number:Data,Object:Value,ObjectTree,Peripherals,Policy,ProbeContext,Process:Execution,Registry,RegistryKey,ResourceInfo,Root:System,RunQueue,Scheduler,Selection,Serial:Driver,Store,Stream,String:Value,System:.,Terminal:.,TerminalChannel,Thread:Execution,Value:Data,ValuePacket,WallClock:Driver,WriteTicket"
 }
 
 func mountClasses(registry,tree,classes,manifest) {
@@ -95,6 +103,10 @@ func mountClasses(registry,tree,classes,manifest) {
         base=""
         if #parts==2 { base=parts[1] }
         descriptor=registry.adopt(new Class(parts[0],base))
-        assert(tree.bind(registry.root(),classes,parts[0],descriptor))
+        binding=parts[0]
+        // The literal "." remains the class name, but is also the path
+        // separator. Its descriptor has an unambiguous introspection alias.
+        if binding=="." { binding="rootType" }
+        assert(tree.bind(registry.root(),classes,binding,descriptor))
     }
 }

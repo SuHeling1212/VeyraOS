@@ -8,9 +8,17 @@ import "drivers.vir"
 
 // Console jobs use disk slots. Nested instances have a parent-local port.
 class Completion { status=0 }
-class Process extends Resource {
+class Process extends Execution {
     completion=new Completion()
     public func persistentActor() { return false }
+    public func executionState() {
+        if this.completion.status==1 { return "exited" }
+        if this.completion.status==2 { return "failed" }
+        if this.completion.status==3 { return "terminated" }
+        if this.paused { return "paused" }
+        return "active"
+    }
+    public func isActive() { return this.completion.status==0 and not this.paused }
     context=0
     slot=0
     installation=0
@@ -30,7 +38,7 @@ class Process extends Resource {
     sessionId=0
     paused=false
     quantum=62500
-    state=null(Resource)
+    state=null(.)
     ticket=null(WriteTicket)
     inbox=[]
     // Physical input or parent terminal input. Never mixed with IPC.
@@ -191,7 +199,7 @@ class Process extends Resource {
         } else if space.exists() and this.installation!=0 and (op==1 or op==2) {
             if not this.state.exists() {
                 key="App"+string(this.slot)+"_"+string(this.installation)
-                if not space.has(key) { this.state=space.publish(key,new Resource(key)) }
+                if not space.has(key) { this.state=space.publish(key,new .(key)) }
                 else { this.state=space.entry(key) }
                 assert(registry.policy(this.state).set(registry.root(),this,2))
             }
@@ -203,8 +211,16 @@ class Process extends Resource {
 
 // The process is the security principal. A Thread owns only execution state.
 // A completed child retains a small join record, never its CPU slot or stack.
-class Thread extends Resource {
+class Thread extends Execution {
     public func persistentActor() { return false }
+    public func executionState() {
+        if this.result==1 { return "exited" }
+        if this.result==2 { return "failed" }
+        if this.job.paused { return "paused" }
+        if this.waiting or this.readingKey or this.joining!=0 or this.waitSlot>=0 or this.eventMask!=0 or this.pendingByte>=0 or this.screenByte>=0 or this.receiveEpoch!=0 or this.wake>native.clockMillis() { return "waiting" }
+        return "ready"
+    }
+    public func isActive() { return this.result==0 and not this.job.paused }
     lane=0
     // Intrusive scheduler links; completed children retain only join state.
     runNext=null(Thread)
@@ -349,10 +365,10 @@ class Jobs {
     private executables=array.empty(Application)
     private namedApps=array.empty(Application)
     private appIndex={}
-    private apps=null(Resource)
+    private apps=null(.)
     private registry=null(Registry)
     private tree=null(ObjectTree)
-    private processes=null(Resource)
+    private processes=null(.)
     init(registry,tree,processes,apps) {
         this.registry=registry
         this.tree=tree

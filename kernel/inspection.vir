@@ -128,7 +128,7 @@ class ValuePacket {
     }
 }
 func convertedData(source,mode) {
-    value=null(Resource)
+    value=null(.)
     packet=new ValuePacket()
     if collectionType(source.type()) and mode=="binary" { value=packet.encode(source) }
     else if source.type()=="Binary" {

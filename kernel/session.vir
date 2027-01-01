@@ -136,7 +136,7 @@ class Arithmetic {
         return answer
     }
 }
-class Terminal extends Resource {
+class Terminal extends . {
     private selected=1
     private line=[]
     private history=[""]

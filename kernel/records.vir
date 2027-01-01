@@ -38,10 +38,10 @@ func recordPath(prefix,relative,nested) {
 class Selection {
     private writable=false
     private key=""
-    private target=null(Resource)
+    private target=null(.)
     func close(space) {
         old=this.target
-        this.target=null(Resource)
+        this.target=null(.)
         this.writable=false
         this.key=""
         if not old.exists() { return 0 }
@@ -65,7 +65,7 @@ class Selection {
             path=recordPath(prefix,relative,true)
             if space.has(path) { return 0 }
             parts=string.split(relative,".")
-            item=null(Resource)
+            item=null(.)
             if op==166 { item=emptyData(kind,parts[#parts-1]) }
             else {
                 if not this.target.exists() or space.entry(this.key)!=this.target { return 0 }
@@ -78,7 +78,7 @@ class Selection {
             try { this.target=space.publish(path,item) }
             catch err { registry.retire(registry.root(),item); return 0 }
             acl=registry.policy(this.target)
-            if not acl.set(registry.root(),actor,2) { this.target=null(Resource); return 0 }
+            if not acl.set(registry.root(),actor,2) { this.target=null(.); return 0 }
             this.target.retainValue()
             this.writable=true
             this.key=path
@@ -108,7 +108,7 @@ class Selection {
             path="Applications."+prefix+"."+relative
             if op==12 or op==80 {
                 if space.has(path) { return 0 }
-                item=null(Resource)
+                item=null(.)
                 if op==80 { item=new Object(name) }
                 else { item=new String("") }
                 try { this.target=space.publish(path,item) }
@@ -116,14 +116,14 @@ class Selection {
             } else { this.target=space.entry(path) }
             if not this.target.exists() { return 0 }
             if not dataType(this.target.type()) or (op==13 and this.target.type()!="String") {
-                this.target=null(Resource)
+                this.target=null(.)
                 return 0
             }
             level=2
             if op==82 { level=1 }
             policy=registry.policy(this.target)
             if not policy.allows(actor,level) and not policy.set(registry.root(),actor,level) {
-                this.target=null(Resource)
+                this.target=null(.)
                 return 0
             }
             this.target.retainValue()
