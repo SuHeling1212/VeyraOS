@@ -61,16 +61,16 @@ virel_i64_2_resume:
     cbz x1,.Lbad
     lsr x2,x1,#31
     cbnz x2,.Lbad
-    mov x2,#SLOT_BASE
-    mov x3,#CONTEXT_COUNT
+    mov x2,#ACTIVE_HEAD
+    ldr x2,[x2]
 .Lfind:
+    cbz x2,.Lbad
     add x4,x2,#8192
     ldr x5,[x4,#296]
     cmp x0,x5
     b.eq .Lenter
-    add x2,x2,#16384
-    subs x3,x3,#1
-    b.ne .Lfind
+    ldr x2,[x4,#960]
+    b .Lfind
 .Lbad:
     mov x0,#-1
     ret
@@ -102,9 +102,9 @@ virel_i64_2_resume:
     adr x6,.Lvectors
     msr vbar_el1,x6
     mrs x6,ttbr0_el1
-    ldr x2,[x4,#856] // translation table chosen by EL1
-    orr x2,x2,#3
-    str x2,[x6,#16]
+    str x6,[x4,#984]
+    ldr x2,[x4,#968]
+    msr ttbr0_el1,x2
     invalidate
     ic iallu
     dsb ish
@@ -207,8 +207,8 @@ virel_i64_2_resume:
     str x2,[x30,#288]
 .Lreport:
     str x1,[x30,#280]
-    mrs x2,ttbr0_el1
-    str xzr,[x2,#16]
+    ldr x2,[x30,#984]
+    msr ttbr0_el1,x2
     invalidate
     ldr x2,[sp,#104]
     msr vbar_el1,x2
@@ -261,7 +261,7 @@ virel_u64_2_startCore:
     mrs x4,mair_el1
     mrs x5,tcr_el1
     stp x4,x5,[x3,#16]
-    mov x4,#0x48070000
+    mov x4,#0x45470000
     add x4,x4,x1,lsl #12
     mrs x5,sctlr_el1
     stp x4,x5,[x3,#32]
@@ -293,7 +293,7 @@ virel_u64_2_startCore:
     isb
     mrs x1,mpidr_el1
     and x1,x1,#255
-    mov x2,#0x48080000
+    mov x2,#0x45480000
     add x2,x2,x1,lsl #14
     mov sp,x2
     mov x2,#0x080a0000

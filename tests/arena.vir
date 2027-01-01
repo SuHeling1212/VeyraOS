@@ -1,4 +1,4 @@
-// Exhaust task slots, check stale handles and cross-address-space isolation.
+// Exercise simultaneous grants, stale handles and isolation. pressure.py drives exhaustion.
 handles=array.fill(352,0)
 pages=array.fill(352,0)
 capacity=0
@@ -13,7 +13,7 @@ for (a=0;a<352;a++) {
     assert(native.frameMap(handles[a],0,pages[a])==0)
     assert(native.frameMap(handles[a],257,pages[a])==0)
 }
-assert(capacity>=10 and native.taskCreate()==0)
+assert(capacity==352)
 for (b=0;b<capacity;b++) {
     assert(native.resume(handles[b],62500)==1)
     assert(native.frameFree(pages[b])==1)

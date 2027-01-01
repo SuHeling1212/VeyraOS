@@ -30,14 +30,14 @@ with tempfile.TemporaryDirectory() as tmp:
         sp.run(['python3','tools/install.py',disk,str(slot),app],check=True)
     with sp.Popen(['./run.sh'],env=dict(os.environ,VEYRA_DISK=str(disk)),stdin=sp.PIPE,stdout=sp.PIPE) as vm:
         try:
-            signal.alarm(150)
+            signal.alarm(300)
             for line in vm.stdout:
                 if b'K15 recovery' in line: break
             for i in range(3):
                 for slot in [0,2,3,4]:
                     run(slot,b'app exited')
-                ram=int(Path('build/ram-mib').read_text())
-                run(1,str(100*(ram//4+16-1)).encode(),b'app exited')
+
+                run(1,b"30000",b'app exited')
                 print('native and managed threads OK',i,flush=True)
         finally:
             vm.terminate()

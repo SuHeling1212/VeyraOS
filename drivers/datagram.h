@@ -1,7 +1,7 @@
 // QEMU private link. One UDP endpoint per process, four queued frames.
 // A peer is selected only by a successfully delivered datagram.
 #define LOCAL_IP 0xc0000202U
-#define ENDPOINT(s) (UDP_BASE+9216UL*((s)-2))
+
 #define OWNER(e) AT(U,e)
 #define PORT(e) AT(H,(e)+8)
 #define HEAD(e) AT(B,(e)+10)
@@ -28,16 +28,16 @@ static U udpCheck(U ip,U len) {
     return checksum16(ip+20,len,sum);
 }
 static U listener(U port) {
-    for(U i=2;i<LIMIT;i++) {
+    EACH(i) {
         U e=ENDPOINT(i);
-        if(OWNER(e)&&PORT(e)==port) return e;
+        if(e&&OWNER(e)&&PORT(e)==port) return e;
     }
     return 0;
 }
 U virel_u64_1_udpClose(U task) {
     U s=taskSlot(task);
-    if(!s || OWNER(ENDPOINT(s))!=task) return 0;
-    clearWords(ENDPOINT(s),9216);
+    if(!s || !ENDPOINT(s) || OWNER(ENDPOINT(s))!=task) return 0;
+    freeRun(ENDPOINT(s),3); ENDPOINT(s)=0;
     BOUND--;
     return 1;
 }
@@ -87,14 +87,14 @@ U virel_u64_2_datagram(U task,U op) {
     U e=ENDPOINT(s);
     if(op==21) {
         U port=BYTEWORD(0);
-        if(!port||port>65535||OWNER(e)||listener(port)) return 0;
-        clearWords(e,9216);
+        if(!port||port>65535||e||listener(port)) return 0;
+        e=runPages(3); if(!e) return 0; ENDPOINT(s)=e;
         OWNER(e)=task;
         PORT(e)=port;
         BOUND++;
         return 1;
     }
-    if(OWNER(e)!=task) return 0;
+    if(!e||OWNER(e)!=task) return 0;
     if(op==25) {
         U timeout=BYTEWORD(0);
         return timeout<=60000 ? timeout+1 : 0;

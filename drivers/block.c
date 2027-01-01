@@ -187,7 +187,7 @@ U virel_u64_2_loadApp(U handle,U index) {
     // Only reuse a live image after comparing all bytes. Never trust CRC
     // or a disk-supplied installation ID as evidence of code equality.
     U candidate=0;
-    for(U s=2;s<LIMIT;s++)
+    EACH(s)
         if(WORD(CONTEXT(s)+864)==length && WORD(CONTEXT(s)+920)==index) {
             candidate=WORD(SLOT(s)); break;
         }

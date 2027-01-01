@@ -1,13 +1,14 @@
 tid=CPU.invoke(6)
 if tid==0 {
     assert(CPU.invoke(62001)==1)
+    // Fixed contention workload. Native exhaustion is tested by pressure.py.
     children=[]
-    while true {
+    while #children<300 {
         child=CPU.invoke(5)
         if child==0 { break }
         children=array.append(children,child)
     }
-    assert(#children>=9 and CPU.invoke(5)==0)
+    assert(#children==300)
     Shared.store(513,1)
     for handle in children {
         assert(CPU.invoke(65536+handle)==1)

@@ -8,8 +8,16 @@ test "$ram" -ge 320 && test "$ram" -le 1024 && test $((ram%2)) = 0 || exit 2
 "${VIRELC:-../repo/virelc}" --target arm64-el0 tasks/client.vir -o build/probe.bin
 aarch64-linux-gnu-gcc -DVEYRA_RAM_MIB="$ram" -c arch/arm64/enter.S -o build/enter.o
 aarch64-linux-gnu-gcc -DVEYRA_RAM_MIB="$ram" -c arch/arm64/boot.S -o build/boot.o
-aarch64-linux-gnu-gcc -DVEYRA_RAM_MIB="$ram" -c -O2 -ffreestanding -mgeneral-regs-only -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector drivers/virt.c -o build/virt.o
+pressure_flag=
+if test "${VEYRA_PRESSURE:-0}" = 1; then pressure_flag=-DTEST_PRESSURE; fi
+aarch64-linux-gnu-gcc ${pressure_flag:-} -DVEYRA_RAM_MIB="$ram" -c -O2 -ffreestanding -mgeneral-regs-only -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector drivers/virt.c -o build/virt.o
 entry=kernel/main.vir
+if test "${VEYRA_PRESSURE:-0}" = 1; then
+    mkdir -p build/check
+    cp kernel/*.vir build/check/
+    sed '/io.println("K2 page isolation")/r tests/pressure.vir' kernel/main.vir >build/check/main.vir
+    entry=build/check/main.vir
+fi
 if test "${VEYRA_TEST_GC:-0}" = 1; then
     mkdir -p build/check
     cp kernel/*.vir build/check/

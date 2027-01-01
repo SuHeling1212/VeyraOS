@@ -1,0 +1,14 @@
+func gap() {
+    x=array.fill(8400000,19)
+    y=array.fill(1024,17)
+    assert(x[8399999]==19)
+    io.println(CPU.invoke(246))
+    return y
+}
+left=array.fill(1111,87)
+right=gap()
+a=array.fill(300000,12)
+io.println(CPU.invoke(246))
+b=array.fill(400000,13)
+assert(a[299999]==12 and b[399999]==13)
+assert(left[1110]==87 and right[1023]==17)

@@ -412,12 +412,6 @@ class Jobs {
         assert(this.registry.retire(this.registry.root(),t))
     }
     private func spawn(t,raw) {
-        // Include completed threads awaiting join in the process budget.
-        total=0
-        for item in this.threads {
-            if item.job==t.job { total++ }
-        }
-        if total>=native.heapBlocks(t.context,249) { t.answer(0); return }
         handle=0
         if raw { handle=native.threadCreate(t.job.context,t.context) }
         else { handle=native.workerCreate(t.job.context) }
@@ -588,7 +582,7 @@ class Jobs {
         }
         else if op==24 { t.answer(t.job.closeEndpoint()) }
         else if op>=19 and op<=23 and t.job.frameReady() { t.answer(devices.frame(t.job,t.job.context,op)) }
-        else if (op>=66 and op<=73) or (op>=301 and op<=332) or (op>=1073741824 and op<=1073758208) or (op>=246 and op<=248) { t.answer(native.heapBlocks(t.context,op)) }
+        else if (op>=66 and op<=73) or (op>=301 and op<=332 and native.legacyGrowth(t.context)==1) or (op>=1073741824 and op<=1073758208) or (op>=246 and op<=248) or op==250 or op==251 { t.answer(native.heapBlocks(t.context,op)) }
         else if op>=30 and op<=63 { t.answer(native.resizeRegion(t.job.context,op)) }
         else if (op==64 or op==65 or op==235 or op==236) and t.job.stagingReady() { t.answer(native.regionPage(t.job.context,op)) }
         else if op>=100 and op<110 { this.launchChild(t,op-100,registry,screen,false) }

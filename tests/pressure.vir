@@ -1,0 +1,7 @@
+io.println(native.usedPages())
+for (kind=0;kind<2;kind++) {
+    result=native.pressure(kind)
+    assert(result>0)
+    io.println(result)
+    io.println(native.usedPages())
+}

@@ -1,10 +1,14 @@
 #include "layout.h"
 // EL1 only. Virel virt ABI, centralized scheduling.
 #define TABLES 0x45000000UL
-#define POOL (SLOT_BASE+META_BLOCKS*BLOCK)
-#define LIMIT (2+CONTEXT_COUNT)
+#define POOL (POOL_BASE+0UL)
+#define NEXT(s) WORD(CONTEXT(s)+960)
+#define EACH(s) for(U s=WORD(ACTIVE_HEAD);s;s=NEXT(s))
 #define BLOCK (2UL<<20)
-#define SLOT(n) (SLOT_BASE+16384UL*((n)-2))
+#define SLOT(n) (n)
+#define CONTEXT(s) (SLOT(s)+8192)
+#define ROOT(s) WORD(CONTEXT(s)+968)
+#define ENDPOINT(s) WORD(CONTEXT(s)+976)
 #define WORD(at) (*(volatile U *)(at))
 static void invalidate(void) {
     __asm__ volatile("dsb ishst; tlbi vmalle1; dsb ish; isb" ::: "memory");
@@ -15,21 +19,23 @@ U virel_u64_0_boardInit(void) {
     startInterrupts();
     // EL1-only MMIO and non-executable staging mappings.
     WORD(TABLES+4096+80*8)=0x0a000401UL|(3UL<<53);
-    for(U i=64;i<VEYRA_RAM_MIB/2;i++)
+    for(U i=42;i<VEYRA_RAM_MIB/2;i++)
         WORD(TABLES+8192+i*8)=(0x40000000UL+i*BLOCK)|0x705UL|(3UL<<53);
     invalidate();
-    for(U i=0;i<(1+META_BLOCKS)*BLOCK;i+=8) WORD(0x48000000UL+i)=0;
+    for(U i=0;i<BLOCK;i+=8) WORD(0x45400000UL+i)=0;
     for(U i=1;i<4;i++) {
-        U root=0x48070000UL+i*4096;
+        U root=0x45470000UL+i*4096;
         WORD(root)=WORD(TABLES);
         WORD(root+8)=WORD(TABLES+8);
     }
     return 1;
 }
 static U taskSlot(U handle) {
-    if(handle>0x3fffffffffffffffUL) return 0;
-    for(U slot=2;slot<LIMIT;slot++)
-        if(handle && WORD(SLOT(slot)+8192+296)==handle) return slot;
+    if(!handle||handle>0x3fffffffffffffffUL) return 0;
+    U fast=WORD(0x45410000UL+8*(handle%4096));
+    if(fast && WORD(CONTEXT(fast)+296)==handle) return fast;
+    EACH(slot)
+        if(WORD(CONTEXT(slot)+296)==handle) return slot;
     return 0;
 }
 static void install(U slot,U page) {
@@ -43,16 +49,15 @@ static void install(U slot,U page) {
 
 // The context layout is shared with the EL1 exception trampoline.
 // Scheduler calls these with all user contexts stopped.
-#define CONTEXT(s) (SLOT(s)+8192)
-#define SERIAL WORD(0x48030000UL)
-#define FRAME_ID(i) WORD(0x48050000UL+8*(i))
+#define SERIAL WORD(0x45430000UL)
+#define FRAME_ID(i) WORD(0x45450000UL+8*(i))
 #define GRANT(s,n) WORD(SLOT(s)+4096+8*(n))
 static void clearWords(U addr,U size) {
     for(U off=0;off<size;off+=8) WORD(addr+off)=0;
 }
 // One aligned descriptor per optional secondary. CPU0 alone allocates
 // extents. The ready flag publishes completion of all stores to the range.
-#define CORE(i) (0x48060000UL+64*(i))
+#define CORE(i) (0x45460000UL+64*(i))
 U virel_u64_1_coreDescriptor(U i) { return i>0&&i<4?CORE(i):0; }
 U virel_u64_1_coreBlocks(U i) { return i>0&&i<4?WORD(CORE(i)+56):0; }
 static U coreState(U i) {
@@ -77,11 +82,18 @@ static void advanceSerial(void) {
     if(SERIAL/2+65536==0x40000000UL) SERIAL+=2*0x4001UL;
 }
 static U createTask(U leader) {
-    for(U s=2;s<LIMIT;s++) {
-        U ctx=CONTEXT(s);
-        if(WORD(ctx+296)) continue;
-        if(SERIAL>=0x7ffffffffffffffcUL) return 0;
-        clearWords(SLOT(s),16384);
+    if(SERIAL>=0x7ffffffffffffffcUL) return 0;
+    U s=runPages(4);
+    if(s) {
+        U ctx=CONTEXT(s),root=takePage();
+        if(!root) { freeRun(s,4); return 0; }
+        ROOT(s)=root;
+        WORD(root)=WORD(TABLES);
+        WORD(root+8)=WORD(TABLES+8);
+        WORD(root+16)=s|3;
+        RESERVED(s)=1;
+        NEXT(s)=WORD(ACTIVE_HEAD);
+        WORD(ACTIVE_HEAD)=s;
         WORD(SLOT(s)+16)=(SLOT(s)+12288)|3;
         WORD(SLOT(s)+72)=(SLOT(s)+4096)|3;
         if(leader) WORD(SLOT(s))=WORD(SLOT(leader));
@@ -91,7 +103,7 @@ static U createTask(U leader) {
         WORD(ctx+256)=0x80000000;
         WORD(ctx+264)=0x340;
         advanceSerial();
-        WORD(ctx+296)=SERIAL/2;
+        WORD(0x45410000UL+8*((SERIAL/2)%4096))=s; WORD(ctx+296)=SERIAL/2;
         return SERIAL/2;
     }
     return 0;
@@ -109,6 +121,7 @@ U virel_u64_1_workerCreate(U leader) {
     WORD(SLOT(s)+72)=WORD(SLOT(root)+72);
     for(U n=0;n<32;n++) REGION(s,n)=REGION(root,n);
     for(U n=0;n<32;n++) SPARSE(s,n)=SPARSE(root,n);
+    WORD(CONTEXT(root)+1016)++;
     WORD(CONTEXT(s)+872)=root;
     invalidate();
     return handle;
@@ -117,43 +130,74 @@ U virel_u64_1_workerCreate(U leader) {
 // Each native thread shares the leader's full user table. A separate 2 MiB
 // slot maps a 1 MiB stack with the lower half left as an unmapped guard.
 U virel_u64_2_threadCreate(U leader,U caller) {
-    U root=taskSlot(leader),from=taskSlot(caller);
+    U root=taskSlot(leader),from=leader==caller?root:taskSlot(caller);
+    if(root) WORD(0x45410000UL+8*(leader%4096))=root;
     if(!root||!from||WORD(CONTEXT(from)+304)!=5 ||
        WORD(CONTEXT(from)+856)!=SLOT(root)) return 0;
     U off=WORD(CONTEXT(from));
     if((off&3)||off>=WORD(CONTEXT(root)+864)||SERIAL>=0x7ffffffffffffffcUL) return 0;
-    U s=2;
-    while(s<LIMIT && WORD(CONTEXT(s)+296)) s++;
-    if(s==LIMIT) return 0;
-    U stack=SLOT(s)+12288,ctx=CONTEXT(s);
-    clearWords(SLOT(s),16384);
-    WORD(SLOT(root)+8*(158+s))=stack|3;
+    U s=runPages(4);
+    if(!s) return 0;
+    U stack=s+12288,ctx=CONTEXT(s),index=0;
+    ROOT(s)=ROOT(root);
+    U hint=WORD(CONTEXT(root)+1024);
+    for(index=hint?hint:5*512;index<512*512;index++) {
+        U at=ROOT(s)+8*(index/512);
+        if(!WORD(at)) {
+            U table=takePage();
+            if(!table) break;
+            WORD(at)=table|3;
+        }
+        U cell=PHYS(WORD(at))+8*(index%512);
+        if(WORD(cell)) continue;
+        WORD(cell)=stack|3;
+        WORD(ctx+992)=index;
+        WORD(CONTEXT(root)+1024)=index+1;
+        break;
+    }
+    if(!WORD(ctx+992)) { freeRun(s,4); return 0; }
+    NEXT(s)=WORD(ACTIVE_HEAD);
+    WORD(ACTIVE_HEAD)=s;
     invalidate();
     WORD(ctx)=WORD(CONTEXT(from)+8);
-    WORD(ctx+248)=0x80000000UL+(159+s)*BLOCK;
+    WORD(ctx+248)=(index+1)*BLOCK;
     WORD(ctx+256)=0x80000000UL+off;
     WORD(ctx+264)=0x340;
     WORD(ctx+856)=SLOT(root);
+    WORD(CONTEXT(root)+1016)++;
     WORD(ctx+872)=root;
     advanceSerial();
-    WORD(ctx+296)=SERIAL/2;
+    WORD(0x45410000UL+8*((SERIAL/2)%4096))=s; WORD(ctx+296)=SERIAL/2;
     return SERIAL/2;
 }
 #include "frames.h"
 U virel_u64_1_taskRelease(U handle) {
     U slot=taskSlot(handle);
     if(!slot) return 0;
-    for(U i=2;i<LIMIT;i++) if(WORD(CONTEXT(i)+872)==slot) return 0;
+    if(WORD(CONTEXT(slot)+1016)) return 0;
     U root=WORD(CONTEXT(slot)+872);
+    if(root) WORD(CONTEXT(root)+1016)--;
     if(root && WORD(CONTEXT(slot)+856)==SLOT(root)) {
-        WORD(SLOT(root)+8*(158+slot))=0;
+        U idx=WORD(CONTEXT(slot)+992),at=ROOT(slot)+8*(idx/512),table=PHYS(WORD(at));
+        WORD(table+8*(idx%512))=0;
+        if(idx<WORD(CONTEXT(root)+1024)) WORD(CONTEXT(root)+1024)=idx;
+        U j=0;
+        while(j<512&&!WORD(table+j*8)) j++;
+        if(j==512) { WORD(at)=0; dropPage(table); }
         invalidate();
     }
     for(U n=1;n<=256;n++) if(GRANT(slot,n)) detachPage(slot,n);
+    freeRun(ENDPOINT(slot),3);
     releasePrivate(slot);
-    clearWords(SLOT(slot),16384);
+    if(WORD(CONTEXT(slot)+856)==slot) dropPage(ROOT(slot));
+    U link=ACTIVE_HEAD;
+    while(WORD(link)!=slot) link=CONTEXT(WORD(link))+960;
+    WORD(link)=NEXT(slot);
+    U cache=0x45410000UL+8*(handle%4096);
+    if(WORD(cache)==slot) WORD(cache)=0;
+    freeRun(slot,4);
     invalidate();
-    for(U i=0;i<EXTENTS;i++) if(WORD(0x48040000UL+i*8)==slot) WORD(0x48040000UL+i*8)=0;
+    for(U i=0;i<EXTENTS;i++) if(WORD(0x45440000UL+i*8)==slot) WORD(0x45440000UL+i*8)=0;
     return 1;
 }
 U virel_u64_1_eventValue(U task) {
@@ -182,6 +226,7 @@ U virel_u64_1_probePage(U handle) {
     }
     if(!base || !runtimePage(s,2,511) || !runtimePage(s,3,0)) return 0;
     if(!runtimePage(s,4,64) || !runtimePage(s,4,256)) return 0;
+    if(!widePage(s,0x101000000UL)||!widePage(s,0xc0000000UL)) return 0;
     install(s,base);
     return base;
 }
@@ -214,7 +259,7 @@ static U messagePage(U handle,U n) {
     U slot=taskSlot(handle);
     if(!slot||n<1||n>256) return 0;
     U addr=GRANT(slot,n)&0x0000fffffffff000UL;
-    return addr>=page(0)&&addr<page(6144)?addr:0;
+    return addr>=POOL&&addr<POOL+EXTENTS*BLOCK?addr:0;
 }
 U virel_u64_2_messageRead(U handle,U index) {
     if(index>=4096) return 4096;

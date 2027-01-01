@@ -73,7 +73,12 @@ with tempfile.TemporaryDirectory() as tmp:
             command('h0','high')
             command('l0','normal')
             command('1')
-            command('s1','sleeping')
+            # First-touch faults may precede the sleep syscall.
+            while True:
+                command('s1')
+                state=vm.stdout.readline().strip()
+                if state==b'sleeping': break
+                assert state==b'running',state
             expect('77')
             command('3')
             command('4','41')

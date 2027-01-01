@@ -4,7 +4,7 @@
 
 static void publishRegion(U root,U n,U descriptor) {
     REGION(root,n)=descriptor;
-    for(U s=2;s<LIMIT;s++)
+    EACH(s)
         if(WORD(CONTEXT(s)+872)==root && WORD(CONTEXT(s)+856)==SLOT(s))
             REGION(s,n)=descriptor;
 }
@@ -48,8 +48,8 @@ U virel_u64_2_heapBlocks(U task,U op) {
     if(!s) return 0;
     // Count 4 KiB pages. Include the four reserved context pages separately
     // from the shared image. GC data is a subset of private memory.
-    if(op==249) return CONTEXT_COUNT; // internal scheduler budget
-    if(op==246) return PRIVATE(s)+4;
+
+    if(op==246) return PRIVATE(s)+4+(WORD(CONTEXT(s)+856)==s);
     if(op==247) {
         U leader=WORD(CONTEXT(s)+872);
         if(!leader) leader=s;
@@ -61,11 +61,37 @@ U virel_u64_2_heapBlocks(U task,U op) {
             U table=WORD(SLOT(s)+8*i);
             if(table) for(U j=0;j<512;j++) if(LEAF(table,j)) total++;
         }
+        U dir=PHYS(WORD(ROOT(s)+32));
+        if(dir) for(U j=0;j<512;j++) {
+            U table=WORD(dir+j*8);
+            if(table) for(U n=0;n<512;n++) if(LEAF(table,n)) total++;
+        }
         return total;
     }
 
+    U arg=WORD(CONTEXT(s)+8),end=WORD(CONTEXT(s)+16);
     if(WORD(CONTEXT(s)+856)!=SLOT(s)) s=WORD(CONTEXT(s)+872);
-    if(s<2||s>=LIMIT) return 0;
+    if(!s) return 0;
+    if(op==250) {
+        if(!arg || arg>512) return 0;
+        if(RESERVED(s)<arg) RESERVED(s)=arg;
+        return RESERVED(s);
+    }
+    if(op==251) {
+        // Only this address space, only whole pages. Preserve both boundary pages.
+        if(arg<0xc0000000UL || arg>=end || end>0xc0000000UL+BLOCK*RESERVED(s)) return 0;
+        U dir=PHYS(WORD(ROOT(s)+24)),freed=0;
+        if(!dir) return 0;
+        for(U pos=(arg+4095)&~4095UL; pos<(end&~4095UL);pos+=4096) {
+            U table=WORD(dir+8*((pos>>21)&511));
+            if(!table) { pos|=BLOCK-4096; continue; }
+            U n=(pos>>12)&511,entry=LEAF(table,n);
+            if(entry) { LEAF(table,n)=0; dropPage(PHYS(entry)); freed++; }
+        }
+        PRIVATE(s)-=freed;
+        if(freed) invalidate();
+        return freed;
+    }
     U count=1;
     while(count<32 && WORD(SLOT(s)+8*(64+count))) count++;
     // Discard only whole pages above the collector's live high-water mark.
@@ -87,6 +113,7 @@ U virel_u64_2_heapBlocks(U task,U op) {
     }
     if(!(op>=66 && op<=73) && !(op>=301 && op<=332)) return 0;
     U want=op>=301?op-300:op-65;
+    if(op==66 && RESERVED(s)>count) return RESERVED(s);
     if(want<=count) return count;
     for(U j=count;j<want;j++) {
         U table=takePage();
@@ -110,7 +137,7 @@ U virel_u64_2_heapBlocks(U task,U op) {
 #define RESERVED_BLOCKS(s) WORD(CONTEXT(s)+896)
 static void mapSparse(U root,U index,U pte) {
     SPARSE(root,index)=pte;
-    for(U s=2;s<LIMIT;s++)
+    EACH(s)
         if(WORD(CONTEXT(s)+872)==root && WORD(CONTEXT(s)+856)==SLOT(s))
             SPARSE(s,index)=pte;
 }
@@ -153,15 +180,25 @@ U virel_u64_1_pageFault(U task) {
     if(!s) return 0;
     U ctx=CONTEXT(s),esr=WORD(ctx+880),addr=WORD(ctx+888);
     // Accept only lower-EL translation faults with valid addresses.
-    if(WORD(ctx+288) && (esr>>26)==0x24 && (esr&0x4be)==6 &&
-       addr>=0x80400000UL && addr<0xc0000000UL) {
+    if(WORD(ctx+288) && (esr>>26)==0x24 && (esr&0x4bc)==4 && (esr&3)!=0 &&
+       addr>=0x80400000UL && addr<(1UL<<39)) {
         U owner=WORD(ctx+856)==SLOT(s)?s:WORD(ctx+872);
-        if(owner<2 || owner>=LIMIT || WORD(ctx+856)!=SLOT(owner)) return 0;
+        if(!owner || WORD(ctx+856)!=SLOT(owner)) return 0;
         U l2=(addr-0x80000000UL)/BLOCK,n=(addr>>12)&511;
         if(l2==64) l2=3;
-        if(l2==2 || (l2>=160 && l2<160+CONTEXT_COUNT)) {
-            U thread=l2==2?owner:l2-158;
-            if(n<256 || WORD(SLOT(owner)+8*l2)!=((SLOT(thread)+12288)|3)) return 0;
+        if(addr>=0xc0000000UL && addr<0x140000000UL) {
+            if(addr<0x100000000UL && addr>=0xc0000000UL+BLOCK*RESERVED(owner)) return 0;
+            if(addr>=0x122000000UL || !widePage(owner,addr)) return 0;
+        } else if(l2==2 || addr>=5UL*512*BLOCK) {
+            U thread=owner;
+            if(l2!=2) {
+                U dir=WORD(ROOT(owner)+8*(addr>>30));
+                if(!dir) return 0;
+                U entry=WORD(PHYS(dir)+8*(l2%512));
+                if(!entry) return 0;
+                thread=PHYS(entry)-12288;
+            }
+            if(n<256) return 0;
             if(!fillLeaf(thread,SLOT(thread)+12288,n)) return 0;
         } else if((l2>=3 && l2<=8) ||
                   (l2>=65 && l2<96 && WORD(SLOT(owner)+8*l2))) {
@@ -177,9 +214,17 @@ sparse:
     if(addr<0x90000000UL || addr>=0x94000000UL) return 0;
     U root=WORD(ctx+872),index=(addr-0x90000000UL)/BLOCK;
     if(!root) root=s;
-    if(root<2 || root>=LIMIT || index>=RESERVED_BLOCKS(root)) return 0;
+    if(!root || index>=RESERVED_BLOCKS(root)) return 0;
     // Another core may have reported the very same missing extent in this batch.
     if(!commitSparse(root,index)) return 0;
     WORD(ctx+288)=0; // Resume at the interrupted instruction, with registers intact.
     return 1;
+}
+
+// Older elastic images used opcodes inside the byte IPC range. Match the
+// allocator call site registers only for that ABI. New images use 250/251.
+U virel_u64_1_legacyGrowth(U handle) {
+    U s=taskSlot(handle);
+    return s && !WORD(ROOT(s)+32) && WORD(CONTEXT(s)+24)==0x80900000UL &&
+           WORD(CONTEXT(s)+40)==BLOCK;
 }

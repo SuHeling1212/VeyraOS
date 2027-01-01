@@ -2,3 +2,6 @@
 #include "block.c"
 #include "network.h"
 #include "datagram.h"
+#ifdef TEST_PRESSURE
+#include "../tests/pressure.h"
+#endif

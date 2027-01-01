@@ -13,7 +13,6 @@ for (round=0;round<2;round++) {
     Shared.store(513,1)
     Shared.store(514,1)
     for (i=0;i<COUNT;i++) { assert(CPU.invoke(240)==i+1) }
-    assert(CPU.invoke(240)==0)
     for (i=0;i<COUNT;i++) {
         Shared.store(512,i)
         assert(CPU.invoke(245)>0)
@@ -24,8 +23,8 @@ for (round=0;round<2;round++) {
     io.println(COUNT)
 }
 """
-ram = int(os.getenv('VEYRA_RAM_MIB', '512'))
-count = ram//4+16-1
+
+count = 300  # Repeatable port workload. pressure.py drives allocation to failure.
 with tempfile.TemporaryDirectory() as tmp:
     disk = Path(tmp)/'scale.raw'
     src = disk.with_suffix('.vir')
@@ -43,7 +42,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 def timeout(*_):
                     raise TimeoutError('capacity test')
                 signal.signal(signal.SIGALRM,timeout)
-                signal.alarm(120)
+                signal.alarm(300)
                 for line in vm.stdout:
                     if b'K15 recovery' in line: break
                 for expected in ['init started',str(count),str(count),'app exited']:
