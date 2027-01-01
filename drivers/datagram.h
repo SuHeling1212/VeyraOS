@@ -1,7 +1,7 @@
 // QEMU private link. One UDP endpoint per process, four queued frames.
 // A peer is selected only by a successfully delivered datagram.
 #define LOCAL_IP 0xc0000202U
-#define ENDPOINT(s) (NET+32768+9216*((s)-2))
+#define ENDPOINT(s) (UDP_BASE+9216UL*((s)-2))
 #define OWNER(e) AT(U,e)
 #define PORT(e) AT(H,(e)+8)
 #define HEAD(e) AT(B,(e)+10)

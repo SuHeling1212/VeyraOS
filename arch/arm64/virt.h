@@ -1,7 +1,7 @@
 #include "layout.h"
 // EL1 only. Virel virt ABI, centralized scheduling.
 #define TABLES 0x45000000UL
-#define POOL 0x48400000UL
+#define POOL (SLOT_BASE+META_BLOCKS*BLOCK)
 #define LIMIT (2+CONTEXT_COUNT)
 #define BLOCK (2UL<<20)
 #define SLOT(n) (SLOT_BASE+16384UL*((n)-2))
@@ -18,7 +18,7 @@ U virel_u64_0_boardInit(void) {
     for(U i=64;i<VEYRA_RAM_MIB/2;i++)
         WORD(TABLES+8192+i*8)=(0x40000000UL+i*BLOCK)|0x705UL|(3UL<<53);
     invalidate();
-    for(U i=0;i<2*BLOCK;i+=8) WORD(0x48000000UL+i)=0;
+    for(U i=0;i<(1+META_BLOCKS)*BLOCK;i+=8) WORD(0x48000000UL+i)=0;
     for(U i=1;i<4;i++) {
         U root=0x48070000UL+i*4096;
         WORD(root)=WORD(TABLES);
@@ -71,6 +71,11 @@ static void joinCores(void) {
         while(coreState(i)==2) __asm__ volatile("wfe":::"memory");
 }
 #include "pages.h"
+static void advanceSerial(void) {
+    SERIAL+=2;
+    // Skip handles whose join opcode would alias the heap discard range.
+    if(SERIAL/2+65536==0x40000000UL) SERIAL+=2*0x4001UL;
+}
 static U createTask(U leader) {
     for(U s=2;s<LIMIT;s++) {
         U ctx=CONTEXT(s);
@@ -85,7 +90,7 @@ static U createTask(U leader) {
         WORD(ctx+248)=0x805fffd0;
         WORD(ctx+256)=0x80000000;
         WORD(ctx+264)=0x340;
-        SERIAL+=2;
+        advanceSerial();
         WORD(ctx+296)=SERIAL/2;
         return SERIAL/2;
     }
@@ -130,7 +135,7 @@ U virel_u64_2_threadCreate(U leader,U caller) {
     WORD(ctx+264)=0x340;
     WORD(ctx+856)=SLOT(root);
     WORD(ctx+872)=root;
-    SERIAL+=2;
+    advanceSerial();
     WORD(ctx+296)=SERIAL/2;
     return SERIAL/2;
 }
@@ -176,7 +181,7 @@ U virel_u64_1_probePage(U handle) {
         break;
     }
     if(!base || !runtimePage(s,2,511) || !runtimePage(s,3,0)) return 0;
-    for(U i=0;i<=64;i++) if(!runtimePage(s,4,i)) return 0;
+    if(!runtimePage(s,4,64) || !runtimePage(s,4,256)) return 0;
     install(s,base);
     return base;
 }

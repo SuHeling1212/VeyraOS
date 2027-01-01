@@ -48,6 +48,7 @@ U virel_u64_2_heapBlocks(U task,U op) {
     if(!s) return 0;
     // Count 4 KiB pages. Include the four reserved context pages separately
     // from the shared image. GC data is a subset of private memory.
+    if(op==249) return CONTEXT_COUNT; // internal scheduler budget
     if(op==246) return PRIVATE(s)+4;
     if(op==247) {
         U leader=WORD(CONTEXT(s)+872);
@@ -62,12 +63,30 @@ U virel_u64_2_heapBlocks(U task,U op) {
         }
         return total;
     }
-    if(op<66||op>73) return 0;
+
     if(WORD(CONTEXT(s)+856)!=SLOT(s)) s=WORD(CONTEXT(s)+872);
     if(s<2||s>=LIMIT) return 0;
     U count=1;
-    while(count<8 && WORD(SLOT(s)+8*(64+count))) count++;
-    U want=op-65;
+    while(count<32 && WORD(SLOT(s)+8*(64+count))) count++;
+    // Discard only whole pages above the collector's live high-water mark.
+    // Keep the virtual reservation so later faults can repopulate zero pages.
+    if(op>=0x40000000 && op<=0x40004000) {
+        U first=op-0x40000000, freed=0;
+        for(U i=first;i<count*512;i++) {
+            U table=WORD(SLOT(s)+8*(64+i/512));
+            if(!table) continue;
+            U entry=LEAF(table,i%512);
+            if(!entry) continue;
+            LEAF(table,i%512)=0;
+            dropPage(PHYS(entry));
+            freed++;
+        }
+        PRIVATE(s)-=freed;
+        if(freed) invalidate();
+        return freed;
+    }
+    if(!(op>=66 && op<=73) && !(op>=301 && op<=332)) return 0;
+    U want=op>=301?op-300:op-65;
     if(want<=count) return count;
     for(U j=count;j<want;j++) {
         U table=takePage();
@@ -145,7 +164,7 @@ U virel_u64_1_pageFault(U task) {
             if(n<256 || WORD(SLOT(owner)+8*l2)!=((SLOT(thread)+12288)|3)) return 0;
             if(!fillLeaf(thread,SLOT(thread)+12288,n)) return 0;
         } else if((l2>=3 && l2<=8) ||
-                  (l2>=65 && l2<=71 && WORD(SLOT(owner)+8*l2))) {
+                  (l2>=65 && l2<96 && WORD(SLOT(owner)+8*l2))) {
             if(!runtimePage(owner,l2,n)) return 0;
         } else goto sparse;
         invalidate();

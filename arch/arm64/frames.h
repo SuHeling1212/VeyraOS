@@ -5,8 +5,8 @@
 #define UNUSED WORD(0x48100008UL)
 #define GENERATION WORD(0x48100010UL)
 #define FRAME_FIRST(i) WORD(0x48110000UL+8*(i))
-#define FRAME_NEXT(k) WORD(0x48120000UL+16*(k))
-#define FRAME_PREV(k) WORD(0x48120008UL+16*(k))
+#define FRAME_NEXT(k) WORD(LINKS_BASE+0UL+16*(k))
+#define FRAME_PREV(k) WORD(LINKS_BASE+8UL+16*(k))
 #define FRAME_NODE(s,n) (((s)-2)*256+(n))
 static U page(U index) { return POOL+EXTENTS*BLOCK+4096*index; }
 static U descriptor(U index) { return page(index)|0x747UL|(3UL<<53); }

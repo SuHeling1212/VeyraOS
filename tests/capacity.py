@@ -25,7 +25,7 @@ for (round=0;round<2;round++) {
 }
 """
 ram = int(os.getenv('VEYRA_RAM_MIB', '512'))
-count = min(96,(ram-156)//2)-1
+count = ram//4+16-1
 with tempfile.TemporaryDirectory() as tmp:
     disk = Path(tmp)/'scale.raw'
     src = disk.with_suffix('.vir')

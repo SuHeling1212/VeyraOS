@@ -2,7 +2,7 @@ tid=CPU.invoke(6)
 if tid==0 {
     assert(CPU.invoke(62001)==1)
     children=[]
-    while #children<96 {
+    while true {
         child=CPU.invoke(5)
         if child==0 { break }
         children=array.append(children,child)

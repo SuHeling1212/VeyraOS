@@ -1,0 +1,10 @@
+func temporary() {
+    x=array.fill(2200000,19)
+    assert(x[2199999]==19)
+    return CPU.invoke(246)
+}
+keep=array.fill(1000,11)
+io.println(temporary())
+next=array.fill(300000,23)
+assert(keep[999]==11 and next[299999]==23)
+io.println(CPU.invoke(246))

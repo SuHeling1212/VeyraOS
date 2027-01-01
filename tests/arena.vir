@@ -1,8 +1,8 @@
 // Exhaust task slots, check stale handles and cross-address-space isolation.
-handles=array.fill(96,0)
-pages=array.fill(96,0)
+handles=array.fill(352,0)
+pages=array.fill(352,0)
 capacity=0
-for (a=0;a<96;a++) {
+for (a=0;a<352;a++) {
     handles[a]=native.taskCreate()
     if handles[a]==0 { break }
     capacity++

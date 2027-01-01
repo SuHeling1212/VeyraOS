@@ -9,7 +9,8 @@ signal.signal(signal.SIGALRM,timeout)
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp)
     disk=root/'disk.raw'
-    sp.run(['aarch64-linux-gnu-as','--defsym', 'extents='+str((int(Path('build/ram-mib').read_text())-156)//2), 'tests/regions.S','-o',root/'probe.o'],check=True)
+    ram=int(Path('build/ram-mib').read_text())
+    sp.run(['aarch64-linux-gnu-as','--defsym', 'extents='+str((ram-154)//2-((ram//4+16)*29696+2097151)//2097152), 'tests/regions.S','-o',root/'probe.o'],check=True)
     sp.run(['aarch64-linux-gnu-objcopy','-O','binary','-j','.text',root/'probe.o',root/'probe.bin'],check=True)
     for i in range(3):
         sp.run(['python3','tools/install.py',disk,str(i),root/'probe.bin'],check=True)

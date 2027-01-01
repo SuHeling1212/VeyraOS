@@ -70,7 +70,7 @@ static void releasePrivate(U s) {
     releaseLeaves(SLOT(s)+12288);
     for(U i=3;i<=8;i++) releaseTable(WORD(SLOT(s)+8*i));
     // Slot 64 aliases slot 3.
-    for(U i=65;i<=71;i++) releaseTable(WORD(SLOT(s)+8*i));
+    for(U i=65;i<96;i++) releaseTable(WORD(SLOT(s)+8*i));
     U code=WORD(SLOT(s));
     if(!code) return;
     for(U i=2;i<LIMIT;i++) if(i!=s && WORD(SLOT(i))==code) return;

@@ -3,9 +3,10 @@ class TerminalChannel {
     private bytes=[]
     private head=0
     private size=0
-    init() { this.bytes=array.fill(4096,0) }
+    init() { }
     func ready() { return this.size>0 }
     func send(b) {
+        if #this.bytes==0 { this.bytes=array.fill(4096,0) }
         if this.size==4096 { return false }
         this.bytes[(this.head+this.size)%4096]=b
         this.size++
