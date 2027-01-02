@@ -40,7 +40,12 @@ static U pciGpuTransport(U ecam) {
     // The current BAR allocator owns only the dedicated QEMU root bus.
     if(!pci || pci>=ecam+0x100000) return 0;
     PciWindow window;
-    window.lo=PCI_MMIO_START; window.hi=PCI_MMIO_END; window.count=0;
+    // The bootstrap native-object ABI is code-only. Explicit scalar stores
+    // keep GCC from materializing adjacent constant bounds in .rodata.cst16.
+    // The window itself remains normal writable stack storage.
+    *(volatile U *)&window.lo=PCI_MMIO_START;
+    *(volatile U *)&window.hi=PCI_MMIO_END;
+    window.count=0;
     PciBars device;
     if(!pciAssign(&window,&device,pci)) return 0;
     U *bar=device.bar,*sizes=device.size;

@@ -1,6 +1,6 @@
 # 原生应用架构及验收
 
-基线为 VeyraOS c0cb7da 和 Virel fa5cda5。构建本版使用 Virel 346fbcd。对旧盘操作前请备份，当前内核识别旧清单并升级副本。
+基线为 VeyraOS c0cb7da 和 Virel fa5cda5。当前 ARM64、VKM 和 Venus CI 统一固定 Virel c04be9f。对旧盘操作前请备份，当前内核识别旧清单并升级副本。
 
 ## 边界
 

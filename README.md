@@ -9,7 +9,7 @@ Virel 编写的实验内核。默认构建仅启动 EL1 内核及调度器，不
 
 ## 运行对象浏览器
 
-使用 JDK 21、aarch64-linux-gnu-gcc 和带 VirtIO 显示模块的 QEMU。相邻目录 repo 内使用 Virel 346fbcd 或显式设置 VIRELC。只在新建的测试盘上运行以下示例。
+使用 JDK 21、aarch64-linux-gnu-gcc 和带 VirtIO 显示模块的 QEMU。相邻目录 repo 内使用 Virel c04be9f 或显式设置 VIRELC。只在新建的测试盘上运行以下示例。
 
 ```sh
 ./examples/inspector/build.sh
