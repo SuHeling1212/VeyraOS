@@ -18,13 +18,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: SuHeling1212/Virel
-          ref: 346fbcd467981ac95854f8c6618cd77a97aadbaa
+          ref: c04be9f0cf0bee17d8dc4e591d66d6b78d58374f
           path: repo
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
       - run: sudo apt-get update && sudo apt-get install -y gcc-aarch64-linux-gnu qemu-system-arm qemu-system-gui
+      - working-directory: os
+        env:
+          OPT: ${{ matrix.opt }}
+          VEYRA_EL1_HEAP: ${{ matrix.heap }}
+        run: python3 tests/panic.py
       - working-directory: os
         env:
           VEYRA_CPUS: ${{ matrix.heap == 1 && 4 || 1 }}
