@@ -65,19 +65,20 @@ with tempfile.TemporaryDirectory() as folder:
     assert disk.read_bytes() == clean
     # A previous dot-root descriptor with a validated shorter class manifest
     # must also migrate without changing any stored root state.
-    prior_dot = re.search(rb'func dotTypesV3\(\) \{\s*return "([^"]+)"', Path('kernel/bootstrap.vir').read_bytes())[1]
-    fields[2]=b'System'
-    fields[5]=definition
-    fields[6]=prior_dot
-    payload=b''.join(struct.pack('<H',len(f))+f for f in fields)
-    historical=bytearray(4096)
-    historical[:16]=first[:16]
-    historical[16:16+len(payload)]=payload
-    struct.pack_into('<I',historical,8,16+len(payload))
-    struct.pack_into('<I',historical,12,zlib.crc32(historical[:12]+payload))
-    disk.write_bytes(clean[:8192]+historical+first+clean[16384:])
-    run_boot()
-    assert disk.read_bytes()==clean
+    for schema in [b'dotTypesV3', b'dotTypesV8']:
+        prior_dot = re.search(rb'func '+schema+rb'\(\) \{\s*return "([^"]+)"', Path('kernel/bootstrap.vir').read_bytes())[1]
+        fields[2]=b'System'
+        fields[5]=definition
+        fields[6]=prior_dot
+        payload=b''.join(struct.pack('<H',len(f))+f for f in fields)
+        historical=bytearray(4096)
+        historical[:16]=first[:16]
+        historical[16:16+len(payload)]=payload
+        struct.pack_into('<I',historical,8,16+len(payload))
+        struct.pack_into('<I',historical,12,zlib.crc32(historical[:12]+payload))
+        disk.write_bytes(clean[:8192]+historical+first+clean[16384:])
+        run_boot()
+        assert disk.read_bytes()==clean
     for bank in [2, 3]:
         damaged = bytearray(clean)
         damaged[bank * 4096 + 20] ^= 1

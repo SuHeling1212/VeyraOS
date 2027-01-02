@@ -7,6 +7,7 @@ for name in vkm-format pci gpu-accounting vkm-lifecycle vkm-catalog; do
         -fno-sanitize-recover=undefined "tests/$name.c" -o "build/$name"
     if test "$name" != vkm-catalog; then "build/$name"; fi
 done
+python3 tests/kernel-manifest.py
 python3 tests/vkm-pack.py
 python3 tests/vkm-auth.py
 echo "VKM host tests passed"

@@ -4,6 +4,8 @@ Virel 编写的实验内核。默认构建仅启动 EL1 内核及调度器，不
 
 - [当前架构、SDK、驱动和验收记录](docs/native.zh-CN.md)
 - [历史版本的命令和开发笔记](docs/history.md) 仅供旧盘迁移和测试移植参考。
+- [内核结构、权限与验收边界](docs/kernel.zh-CN.md)
+- [VKM 3 模块 ABI 与测试](docs/vkm.zh-CN.md)
 
 ## 运行对象浏览器
 
