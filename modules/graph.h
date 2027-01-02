@@ -1,12 +1,12 @@
 // Bounded by the boot arena, not by specific device IDs. Index zero is
 // reserved so a failed lookup can never alias the first installed image.
-#define VK_MAX 32
+#define VK_MAX 63
 #define VK_DEPS 8
-#define VK_TEXT 16384UL
+#define VK_TEXT 262144UL
 typedef struct { U id,minimum; } VkNeed;
 #include "abi.h"
 typedef struct {
-    U id,version,abi,bytes,header,count,entry[4],ready,providers;
+    U id,version,abi,bytes,header,count,entry[4],ready,providers,code;
     VkNeed needs[VK_DEPS];
     VkImport imports[VK_DEPS];
 } VkNode;

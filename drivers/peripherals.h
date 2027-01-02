@@ -352,10 +352,9 @@ U virel_u64_5_paintRect(U x,U y,U w,U h,U color) {
 #endif
 U virel_u64_0_moduleBoot(void) {
 #ifdef VEYRA_VKM
-    vkPrepare();
-    if(!vkLoad()) return 2;
+    if(!vkPrepare() || !vkLoad()) return 2;
     // The signed image directory remains immutable across hot reloads.
-    WORD(VK_STATE+8)=VK_GRAPH->count;
+    VK_INSTALLED=VK_GRAPH->count;
     return 1;
 #else
     return 0;
@@ -365,7 +364,7 @@ U virel_u64_0_moduleBoot(void) {
 // Reads use the immutable staging pages even when runtime pages are unmapped.
 U virel_u64_2_moduleInfo(U slot,U field) {
 #ifdef VEYRA_VKM
-    U count=WORD(VK_STATE+8);
+    U count=VK_INSTALLED;
     if(count>VK_MAX) return 0;
     if(!slot) return field==0?count:0;
     if(slot>count) return 0;
@@ -392,9 +391,16 @@ U virel_u64_2_moduleByte(U slot,U offset) {
     return 256;
 }
 // Kernel-only entry. The object authority check precedes this transition.
+U virel_u64_1_modulePages(U field) {
+#ifdef VEYRA_VKM
+    if(EXTENT_OWNER(0)==SPLIT && VK_INSTALLED && field<4)
+        return WORD(VK_STATE+32+field*8);
+#endif
+    return 0;
+}
 U virel_u64_2_moduleSet(U id,U enabled) {
 #ifdef VEYRA_VKM
-    if(!id || id>0xffffffffUL || enabled>1 || !WORD(VK_STATE+8)) return 0;
+    if(!id || id>0xffffffffUL || enabled>1 || !VK_INSTALLED) return 0;
     return enabled?vkEnable(id):vkDisable(id);
 #else
     return 0;

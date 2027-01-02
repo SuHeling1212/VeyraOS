@@ -2,27 +2,40 @@
 // Boot arena. The boot catalog and images become RO+XN at vkPrepare.
 // The mutable graph and tables are RW+XN. Code has no second RW alias.
 #define VK_STATE 0x45600000UL
+#define VK_INSTALLED WORD(0x45460240UL)
 #define VK_GATE WORD(VK_STATE)
 #define VK_KEY_PORT WORD(VK_STATE+16)
 #define VK_PTR_PORT WORD(VK_STATE+24)
 #define VK_GRAPH ((VkGraph *)(VK_STATE+0x3000))
 #define VK_TABLE (VK_STATE+0x2000)
 #define VK_COUNT WORD(VK_STATE+0xf000)
-#define VK_IMAGE(i) (VK_STATE+0x10000+((i)-1)*0x6000UL)
-#define VK_CODE(i) (VK_STATE+0x100000+((i)-1)*VK_TEXT)
+#include "../modules/pages.h"
+#define VK_LENGTHS ((volatile U *)(VK_STATE+0xf008))
+#define VK_OFFSETS ((volatile U *)(VK_STATE+0x1000))
+#define VK_IMAGE(i) (VK_STATE+VK_OFFSETS[(i)-1])
+#define VK_CODE(i) (VK_GRAPH->nodes[i].code)
+#define VK_PINNED WORD(VK_STATE+32)
+#define VK_INUSE WORD(VK_STATE+40)
+#define VK_PEAK WORD(VK_STATE+48)
+#define VK_OOM WORD(VK_STATE+56)
 #define VK_L2 WORD(TABLES+8192+43*8)
 #define VK_BUSY (1UL<<63)
 #define VK_LIVE (1UL<<62)
 _Static_assert(sizeof(VkGraph)<=0xc000,"VKM graph overlaps image directory");
-_Static_assert(VK_IMAGE(VK_MAX)+256+VK_TEXT<=VK_CODE(1),"VKM staging overlap");
-_Static_assert(VK_CODE(VK_MAX)+VK_TEXT<=POOL,"VKM code overlaps physical allocator");
+_Static_assert(VK_STATE==POOL,"VKM must occupy the first split extent");
 typedef U (*VkQueueOp)(U,U);
 typedef U (*VkmHandler)(U,VkQueueOp,VkQueueOp);
-static void vkPrepare(void) {
+static U vkPrepare(void) {
+    U pinned=vkLayout(VK_COUNT,VK_LENGTHS,VK_OFFSETS);
+    if(!pinned) {
+        clearWords(VK_STATE,BLOCK);
+        EXTENT_OWNER(0)=0;
+        return 0;
+    }
     for(U i=0;i<512;i++) {
         U pa=VK_STATE+i*4096;
-        U flags=i<15?0x707UL:0x787UL;
-        WORD(VK_TABLE+i*8)=pa>=VK_CODE(1)?0:pa|flags|NX;
+        U flags=(i<15 || i>=pinned)?0x707UL:0x787UL;
+        WORD(VK_TABLE+i*8)=pa|flags|NX;
     }
     VK_L2=0;
     invalidate();
@@ -31,7 +44,12 @@ static void vkPrepare(void) {
     VK_KEY_PORT=0;
     VK_PTR_PORT=0;
     VK_GATE=0;
-    WORD(VK_STATE+8)=0;
+    VK_INSTALLED=0;
+    VK_PINNED=pinned;
+    VK_INUSE=VK_PEAK=VK_OOM=0;
+    for(U i=0;i<pinned;i++) USED(0,i/64)|=1UL<<(i%64);
+    EXTENT_OWNER(0)=SPLIT;
+    return 1;
 }
 static void vkProtect(U slot,U size,U flags) {
     U code=VK_CODE(slot),leaf=VK_TABLE+8*((code-VK_STATE)>>12);
@@ -47,7 +65,7 @@ static U vkCatalog(void) {
     VK_GRAPH->count=count;
     for(U slot=1;slot<=count;slot++) {
         U image=VK_IMAGE(slot);
-        if(!vkDecode((const volatile U *)image,WORD(image-8),VK_CODE(slot),
+        if(!vkDecode((const volatile U *)image,VK_LENGTHS[slot-1],0,
                      VK_GRAPH->nodes+slot)) return 0;
     }
     return 1;
@@ -57,7 +75,11 @@ static void vkClear(U slot) {
     U length=(n->bytes+4095)&~4095UL;
     vkProtect(slot,length,0x707UL|NX);
     for(U i=0;i<length;i+=8) WORD(VK_CODE(slot)+i)=0;
-    vkProtect(slot,length,0);
+    // Keep the common RW+XN identity mapping after scrubbing.
+    freeRun(n->code,length/4096);
+    VK_INUSE-=length/4096;
+    for(U i=0;i<4;i++) n->entry[i]-=n->code;
+    n->code=0;
     n->ready=0;
 }
 // Only called while the exclusive lifecycle or call gate is held.
@@ -68,9 +90,20 @@ static U vkInput(VkNode *n,U id,U arg) {
 }
 static U vkStart(U slot) {
     VkNode *n=VK_GRAPH->nodes+slot;
-    U code=VK_CODE(slot),src=VK_IMAGE(slot)+n->header;
     U length=(n->bytes+4095)&~4095UL;
-    vkProtect(slot,length,0x707UL|NX);
+    U page=vkPageRun(&USED(0,0),length/4096);
+    if(page==512) { VK_OOM++; return 0; }
+    U code=POOL+page*4096,src=VK_IMAGE(slot)+n->header;
+    n->code=code;
+    VK_INUSE+=length/4096;
+    if(VK_INUSE>VK_PEAK) VK_PEAK=VK_INUSE;
+    for(U i=0;i<4;i++) n->entry[i]+=code;
+    // A provider may have relocated since the previous activation.
+    for(U i=0;i<n->count;i++) {
+        VkNode *p=VK_GRAPH->nodes+vkFind(VK_GRAPH,n->needs[i].id);
+        n->imports[i].first=p->entry[2];
+        n->imports[i].second=p->entry[3];
+    }
     for(U i=0;i<n->bytes;i+=4) AT(W,code+i)=AT(W,src+i);
     // Pad with UDF, never execute stale bytes in the final page.
     for(U i=n->bytes;i<length;i+=4) AT(W,code+i)=0;
@@ -107,7 +140,7 @@ static U vkStop(U slot) {
 #include "../modules/lifecycle.h"
 // The device adapter owns ID 1. It cannot choose an arbitrary EL1 target.
 static U vkCall(U id,U arg) {
-    if((id!=3 && id!=4) || !vkClaim(VK_LIVE,VK_LIVE+1)) return 0;
+    if(!VK_INSTALLED || (id!=3 && id!=4) || !vkClaim(VK_LIVE,VK_LIVE+1)) return 0;
     U slot=vkFind(VK_GRAPH,1),result=0;
     VkNode *n=VK_GRAPH->nodes+slot;
     if(slot && n->ready) {

@@ -9,6 +9,7 @@
 .endr
 .Lpanic:
     msr daifset,#15
+    mov x17,x30
     mov x10,#0x09000000
     adr x11,.Lmessage
 1:  ldrb w12,[x11],#1
@@ -20,6 +21,14 @@
     mrs x13,elr_el1
     bl .Lhex
     mrs x13,far_el1
+    bl .Lhex
+    mrs x13,mpidr_el1
+    bl .Lhex
+    mrs x13,spsr_el1
+    bl .Lhex
+    mov x13,sp
+    bl .Lhex
+    mov x13,x17
     bl .Lhex
     mov w12,#10
     bl .Lput
@@ -46,7 +55,7 @@
     str w12,[x10]
     ret
 .Lmessage:
-    .asciz "EL1 panic ESR ELR FAR"
+    .asciz "EL1 panic ESR ELR FAR MPIDR SPSR SP LR"
     .balign 4
 
 .global virel_u64_0_earlyInit

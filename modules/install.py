@@ -14,7 +14,7 @@ def positive(value):
 
 
 def package(spec, code, symbols):
-    if not 0 < len(code) <= 16384 or len(code) % 4:
+    if not 0 < len(code) <= 262144 or len(code) % 4:
         raise ValueError("invalid text length")
     if set(spec) != {"id", "version", "requires", "exports"}:
         raise ValueError("invalid manifest fields")

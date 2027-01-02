@@ -204,6 +204,12 @@ class System extends . {
 class ModuleDirectory extends System {
     private authority=null(.)
     init(root) { super("modules"); this.authority=root }
+    public func archivedFields() {
+        return ["pinnedPages","number",string(native.modulePages(0)),
+                "codePages","number",string(native.modulePages(1)),
+                "peakCodePages","number",string(native.modulePages(2)),
+                "allocationFailures","number",string(native.modulePages(3))]
+    }
     func setLoaded(by,id,enabled) {
         if not by.exists() or by!=this.authority or not this.sameRegistry(by) { return false }
         if id<1 or id>4294967295 or math.floor(id)!=id { return false }

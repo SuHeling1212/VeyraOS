@@ -10,10 +10,18 @@ if moduleStatus==1 {
     assert(not testImage.replaceOctets(array.fill(1,0)))
     assert(not moduleDirectory.setLoaded(testInput,1,false))
     assert(not moduleDirectory.setLoaded(root,2,false))
+    testPages=native.modulePages(1)
+    assert(testPages>=2 and native.modulePages(0)>=18)
     assert(moduleDirectory.setLoaded(root,1,false))
+    assert(native.modulePages(1)<testPages)
     assert(moduleDirectory.setLoaded(root,2,false))
+    assert(native.modulePages(1)==0)
     assert(moduleDirectory.setLoaded(root,1,true))
-    assert(native.moduleCycle()==1)
+    assert(native.modulePages(1)==testPages)
+    for (cycle=0;cycle<8;cycle++) {
+        assert(native.moduleCycle()==1)
+        assert(native.modulePages(1)==testPages and native.modulePages(3)==0)
+    }
     assert(testImage.readOctets(0,4)==testHead)
     io.println("VKM rebound")
     while native.inputEvent(1)!=281603825729537 { }

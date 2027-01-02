@@ -31,6 +31,10 @@ U virel_u64_0_boardInit(void) {
         WORD(TABLES+8192+i*8)=(0x40000000UL+i*BLOCK)|0x705UL|(3UL<<53);
     invalidate();
     for(U i=0;i<BLOCK;i+=8) WORD(0x45400000UL+i)=0;
+#ifdef VEYRA_VKM
+    // Protect boot images until vkPrepare installs per-page ownership.
+    WORD(0x45440000UL)=0xfffb;
+#endif
     for(U i=EXTENTS-KERNEL_RESERVE_EXTENTS;i<EXTENTS;i++)
         WORD(0x45440000UL+8*i)=KERNEL_RESERVE_OWNER;
     for(U i=1;i<4;i++) {
@@ -69,6 +73,10 @@ static void clearWords(U addr,U size) {
 }
 // One aligned descriptor per optional secondary. CPU0 alone allocates
 // extents. The ready flag publishes completion of all stores to the range.
+#define RUN_LINK(s) WORD(CONTEXT(s)+1088)
+#define RUN_TICKS(s) WORD(CONTEXT(s)+1096)
+#define RUN_RESULT(s) WORD(CONTEXT(s)+1104)
+#define RUN_OWNER(s) WORD(CONTEXT(s)+1112)
 #define CORE(i) (0x45460000UL+64*(i))
 U virel_u64_1_coreDescriptor(U i) { return i>0&&i<4?CORE(i):0; }
 U virel_u64_1_coreBlocks(U i) { return i>0&&i<4?WORD(CORE(i)+56):0; }
@@ -77,15 +85,37 @@ static U coreState(U i) {
     __asm__ volatile("ldar %0,[%1]":"=r"(value):"r"(CORE(i)):"memory");
     return value;
 }
+// CPU0 owns deadlines. Use the virtual timer as a backstop for a lost
+// SEV. On timeout never recycle a context still accessible to a secondary.
+#define WORK_START(i) WORD(0x45460200UL+8*(i))
+static U workClock(void) {
+    U ticks;
+    __asm__ volatile("isb; mrs %0,cntvct_el0":"=r"(ticks));
+    return ticks;
+}
+static void waitWorker(U i,U expected) {
+    U hz;
+    __asm__ volatile("mrs %0,cntfrq_el0":"=r"(hz));
+    U elapsed=workClock()-WORK_START(i);
+    if(elapsed>hz*60 && coreState(i)==expected) {
+        // BRK immediate records the secondary index in ESR_EL1.
+        if(i==1) __asm__ volatile("brk #0x701");
+        if(i==2) __asm__ volatile("brk #0x702");
+        __asm__ volatile("brk #0x703");
+    }
+    __asm__ volatile("msr cntv_tval_el0,%0; msr cntv_ctl_el0,%1; isb; wfe;"
+                     "msr cntv_ctl_el0,xzr; isb"::"r"(hz/100),"r"(1UL):"memory");
+}
 static void clearExtent(U ram,U index) {
     U i=index%4;
     if(!i || coreState(i)!=1) { clearWords(ram,BLOCK); return; }
     WORD(CORE(i)+8)=ram;
+    WORK_START(i)=workClock();
     __asm__ volatile("stlr %0,[%1]; dsb ish; sev"::"r"(2UL),"r"(CORE(i)):"memory");
 }
 static void joinCores(void) {
     for(U i=1;i<4;i++)
-        while(coreState(i)==2) __asm__ volatile("wfe":::"memory");
+        while(coreState(i)==2) waitWorker(i,2);
 }
 #include "pages.h"
 #include "kernel_heap.h"
@@ -189,7 +219,7 @@ U virel_u64_2_threadCreate(U leader,U caller) {
 U virel_u64_1_taskRelease(U handle) {
     U slot=taskSlot(handle);
     if(!slot) return 0;
-    if(WORD(CONTEXT(slot)+1016)) return 0;
+    if(RUN_OWNER(slot) || WORD(CONTEXT(slot)+1016)) return 0;
     // Surface frames must be freed, not merely detached from the dead task.
     if(SURFACE_COUNT(slot)&&!virel_u64_1_surfaceClose(handle)) return 0;
     U root=WORD(CONTEXT(slot)+872);
@@ -256,10 +286,6 @@ U virel_u64_0_clockMillis(void) {
 // after stack allocator state and before FRAME_KEY. CPU0 publishes an
 // immutable list with release semantics. Only the consuming CPU writes
 // results. No context is released before acquire-completion of every list.
-#define RUN_LINK(s) WORD(CONTEXT(s)+1088)
-#define RUN_TICKS(s) WORD(CONTEXT(s)+1096)
-#define RUN_RESULT(s) WORD(CONTEXT(s)+1104)
-#define RUN_OWNER(s) WORD(CONTEXT(s)+1112)
 U virel_u64_3_queueCore(U i,U handle,U ticks) {
     if(i<1 || i>3 || coreState(i)!=1 || !ticks || ticks>=0x80000000UL) return 0;
     U s=taskSlot(handle);
@@ -278,6 +304,7 @@ U virel_u64_3_queueCore(U i,U handle,U ticks) {
 U virel_u64_1_startQueue(U i) {
     if(i<1 || i>3 || coreState(i)!=1 || !WORD(CORE(i)+48)) return 0;
     WORD(CORE(i)+48)=0;
+    WORK_START(i)=workClock();
     __asm__ volatile("stlr %0,[%1]; dsb ish; sev"::"r"(4UL),"r"(CORE(i)):"memory");
     return 1;
 }
@@ -287,7 +314,10 @@ U virel_u64_1_queueReady(U i) {
     return i>0&&i<4&&coreState(i)==1;
 }
 U virel_u64_0_waitCoreEvent(void) {
-    __asm__ volatile("wfe":::"memory");
+    for(U i=1;i<4;i++) if(coreState(i)==4) {
+        waitWorker(i,4);
+        break;
+    }
     return 1;
 }
 // Diagnostic: count a re-dispatch after a core has already finished a slice
@@ -303,12 +333,12 @@ U virel_u64_1_recordOverlapRefill(U i) {
 U virel_u64_0_overlapRefills(void) { return WORD(CORE(0)+40); }
 U virel_u64_1_joinQueue(U i) {
     if(i<1 || i>3) return 0;
-    while(coreState(i)==4) __asm__ volatile("wfe":::"memory");
+    while(coreState(i)==4) waitWorker(i,4);
     return coreState(i)==1;
 }
 U virel_i64_1_queueResult(U handle) {
     U s=taskSlot(handle);
-    if(!s || !RUN_OWNER(s) || coreState(RUN_OWNER(s))!=1) return -1;
+    if(!s || !RUN_OWNER(s) || RUN_OWNER(s)>3 || WORD(CORE(RUN_OWNER(s))+48) || coreState(RUN_OWNER(s))!=1) return -1;
     RUN_OWNER(s)=0;
     return RUN_RESULT(s);
 }
@@ -318,12 +348,13 @@ U virel_u64_3_dispatchCore(U i,U task,U ticks) {
     if(!i||i>3||coreState(i)!=1||WORD(CORE(i)+48)||!taskSlot(task)) return 0;
     WORD(CORE(i)+16)=task;
     WORD(CORE(i)+24)=ticks;
+    WORK_START(i)=workClock();
     __asm__ volatile("stlr %0,[%1]; dsb ish; sev"::"r"(3UL),"r"(CORE(i)):"memory");
     return 1;
 }
 U virel_i64_1_joinCore(U i) {
     if(!i||i>3) return -1;
-    while(coreState(i)==3) __asm__ volatile("wfe":::"memory");
+    while(coreState(i)==3) waitWorker(i,3);
     return WORD(CORE(i)+32);
 }
 U virel_u64_0_schedulerWidth(void) {

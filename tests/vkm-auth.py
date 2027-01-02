@@ -19,8 +19,8 @@ with tempfile.TemporaryDirectory() as tmp:
                    env=dict(os.environ,VEYRA_VKM_PRIVATE_KEY=str(key)))
     loaded = prepare(root,pub,images)
     assert len(loaded)==10 and "0x4560f000,data=2" in loaded[1]
-    assert "addr=0x45610000" in loaded[5] and "addr=0x45616000" in loaded[9]
-    for invalid in ([],images*17):
+    assert "addr=0x45610000" in loaded[5] and "addr=0x45611000" in loaded[9]
+    for invalid in ([],images*32):
         try:
             prepare(root,pub,invalid)
         except ValueError:

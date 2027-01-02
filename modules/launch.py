@@ -7,13 +7,14 @@ import tempfile
 
 
 def prepare(directory, public_key, sources):
-    if not 1 <= len(sources) <= 32:
-        raise ValueError("expected 1..32 signed modules")
+    if not 1 <= len(sources) <= 63:
+        raise ValueError("expected 1..63 signed modules")
     args = ["-device", f"loader,addr=0x4560f000,data={len(sources)},data-len=8"]
+    cursor, code = 16, 0
     for slot, source in enumerate(sources, 1):
         with open(source, "rb") as stream:
-            data = stream.read(16641)
-        if not 112 < len(data) <= 16640:
+            data = stream.read(262401)
+        if not 112 < len(data) <= 262400:
             raise ValueError("invalid VKM size")
         snapshot = directory / str(slot)
         snapshot.write_bytes(data)
@@ -21,8 +22,12 @@ def prepare(directory, public_key, sources):
         subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin",
                         "-inkey", public_key, "-sigfile", signature, "-in", snapshot],
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-        addr = 0x45610000 + (slot - 1) * 0x6000
-        args.extend(["-device", f"loader,addr={addr-8:#x},data={len(data)},data-len=8",
+        addr = 0x45600000 + cursor * 4096
+        cursor += (len(data)+4095)//4096
+        code += (len(data)-112+4095)//4096
+        if cursor+code > 512:
+            raise ValueError("VKM catalog exceeds shared extent")
+        args.extend(["-device", f"loader,addr={0x4560f000+8*slot:#x},data={len(data)},data-len=8",
                      "-device", f"loader,file={snapshot},addr={addr:#x},force-raw=on"])
     return args
 

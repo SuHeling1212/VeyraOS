@@ -4,11 +4,7 @@
 #if VEYRA_RAM_MIB < 320 || VEYRA_RAM_MIB > 1024 || VEYRA_RAM_MIB % 2
 #error unsupported RAM size for the 1 GiB identity map
 #endif
-#ifdef VEYRA_VKM
-#define POOL_BASE 0x45800000
-#else
 #define POOL_BASE 0x45600000
-#endif
 #define ACTIVE_HEAD 0x45420000
 #define EXTENTS ((VEYRA_RAM_MIB-((POOL_BASE-0x40000000)>>20))/2)
 

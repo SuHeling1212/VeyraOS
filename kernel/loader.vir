@@ -418,6 +418,14 @@ class RunQueue {
         t.runPrev=null(Thread)
         this.count--
     }
+    // CPU0 only, before any lane cursor is consumed for this round.
+    func moveOne(destination,index) {
+        assert(this.count>=destination.size()+2)
+        t=this.head
+        this.remove(t)
+        t.lane=index
+        destination.add(t)
+    }
     func beginRound() { this.left=this.count; this.delay=10 }
     func take(devices,console,foreground) {
         while this.left>0 {
@@ -1672,6 +1680,19 @@ class Jobs {
         if space.exists() and space.poll() { delay=1 }
         count=0
         width=#this.lanes
+        // Correct persistent skew after exits. Limit migration to one
+        // thread per round, preserving the existing runnable-work stealing.
+        if width>1 {
+            light=0
+            heavy=0
+            for (laneIndex=1;laneIndex<width;laneIndex++) {
+                if this.lanes[laneIndex].size()<this.lanes[light].size() { light=laneIndex }
+                if this.lanes[laneIndex].size()>this.lanes[heavy].size() { heavy=laneIndex }
+            }
+            if this.lanes[heavy].size()>=this.lanes[light].size()+2 {
+                this.lanes[heavy].moveOne(this.lanes[light],light)
+            }
+        }
         for queue in this.lanes { queue.beginRound() }
         // Limit uninterrupted user work to four slices per core before
         // servicing timers, device input, EL0 calls and deferred destruction.

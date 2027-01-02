@@ -36,10 +36,10 @@ with tempfile.TemporaryDirectory() as directory:
     check(4,image(spec(30,[[2,2]])),queue)
     check(5,image(spec(30,[[31,1]])),image(spec(31,[[30,1]])))
     providers=[image(spec(i)) for i in range(10,18)]
-    node=image(spec(40,[[i,1] for i in range(10,18)]),16384)
+    node=image(spec(40,[[i,1] for i in range(10,18)]),262144)
     assert check(0,node,*providers)==[*range(10,18),40]
-    chain=[image(spec(i,[[i+1,1]] if i<131 else [])) for i in range(100,132)]
-    assert check(0,*chain)==list(range(131,99,-1))
+    chain=[image(spec(i,[[i+1,1]] if i<162 else [])) for i in range(100,163)]
+    assert check(0,*chain)==list(range(162,99,-1))
     check(1,*chain,queue)
     for invalid in [spec(0),spec(3,[[3,1]]),spec(4,[[5,0]]),
                     spec(6,[[7,1],[7,2]]),spec(7,[[i,1] for i in range(10,19)])]:
