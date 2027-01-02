@@ -354,6 +354,8 @@ U virel_u64_0_moduleBoot(void) {
 #ifdef VEYRA_VKM
     vkPrepare();
     if(!vkLoad()) return 2;
+    if(!vkClaim(VK_LIVE,VK_BUSY) || vkStop(2)) return 2;
+    vkPublish(VK_LIVE);
     if(!vkClaim(VK_LIVE,VK_LIVE+1) || vkUnload()) return 2;
     vkPublish(VK_LIVE);
     return 1;

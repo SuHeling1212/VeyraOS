@@ -8,25 +8,8 @@ typedef unsigned char B;
 #define AT(t,p) (*(volatile t *)(p))
 #define INPUT_KEY 0x45110000UL
 #define INPUT_PTR 0x45111000UL
-static void netPost(U queue,U id) {
-    H idx=AT(H,queue+258);
-    AT(H,queue+260+2*(idx%8))=id;
-    fence();
-    AT(H,queue+258)=idx+1;
-    fence();
-}
-static U bindQueue(U dev,U index,U q) {
-    REG(48)=index;
-    if(REG(52)<8 || REG(68)) return 0;
-    REG(56)=8;
-    REG(128)=q; REG(132)=0;
-    REG(144)=q+256; REG(148)=0;
-    REG(160)=q+512; REG(164)=0;
-    fence();
-    REG(68)=1;
-    return 1;
-}
-
+// The loader pins the queue provider while input is live.
+typedef U (*QueueOp)(U,U);
 static int stop(U q) {
     U dev=AT(U,q+768);
     if(!dev) return 1;
@@ -47,7 +30,7 @@ U vkm_init(void) {
 U vkm_exit(void) {
     return stop(INPUT_KEY) & stop(INPUT_PTR);
 }
-static int setupPeripheral(U dev,U q) {
+static int setupPeripheral(U dev,U q,QueueOp bind) {
     AT(U,q+768)=dev;
     if(!stop(q)) return 0;
     AT(U,q+768)=dev;
@@ -58,7 +41,7 @@ static int setupPeripheral(U dev,U q) {
     REG(36)=0; REG(32)=0;
     REG(112)=11;
     fence();
-    if(!(REG(112)&8) || !bindQueue(dev,0,q)) goto fail;
+    if(!(REG(112)&8) || !bind(dev,q)) goto fail;
     AT(H,q+256)=1; // polling only, suppress used interrupts
     REG(112)=15;
     fence();
@@ -67,7 +50,7 @@ fail:
     stop(q);
     return 0;
 }
-U vkm_probe(U dev) {
+U vkm_probe(U dev,QueueOp bind,QueueOp post) {
     if(dev<0xa000000 || dev>=0xa004000 || dev%512) return 0;
     if(REG(0)!=0x74726976 || REG(4)!=2) return 0;
     if(REG(8)!=18) return 0;
@@ -79,17 +62,18 @@ U vkm_probe(U dev) {
         if(AT(B,dev+258)<4 || !(AT(B,dev+267)&64)) return 0;
     }
     U q=pointer?INPUT_PTR:INPUT_KEY;
-    if(AT(U,q+768) || !setupPeripheral(dev,q)) return 0;
+    if(AT(U,q+768) || !setupPeripheral(dev,q,bind)) return 0;
     for(U i=0;i<8;i++) {
         AT(U,q+16*i)=q+1024+8*i;
         AT(W,q+16*i+8)=8; AT(H,q+16*i+12)=2;
-        netPost(q,i);
+        post(q,i);
     }
     REG(80)=0;
     return pointer?2:1;
 }
 // type:16, code:16, signed value:32. Zero also denotes SYN_REPORT.
-U vkm_event(U kind) {
+U vkm_event(U kind,QueueOp bind,QueueOp post) {
+    (void)bind;
     if(kind!=1 && kind!=2) return 0;
     U q=kind==1?INPUT_KEY:INPUT_PTR;
     U dev=AT(U,q+768);
@@ -102,8 +86,7 @@ U vkm_event(U kind) {
     U p=q+1024+8*id;
     U ev=((U)AT(H,p)<<48)|((U)AT(H,p+2)<<32)|AT(W,p+4);
     AT(H,q+776)=seen+1;
-    netPost(q,id);
+    post(q,id);
     REG(100)=REG(96); REG(80)=0;
     return ev;
 }
-

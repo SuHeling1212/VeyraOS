@@ -1,18 +1,27 @@
 # VKM 与 AMD 移植记录
 
-基线 df06ebe。默认保留内建输入、CPU 显示及 Venus。实验配置仅面向 QEMU virt。构建与启动命令如下。
+## 实验配置与信任边界
+
+默认仍使用内建输入。Linux QEMU 实验配置需要 OpenSSL 3 和可信启动环境。私钥由签发者保管，启动端只配置受保护的 Ed25519 公钥。只签发已审查的模块。
 
 ```sh
 VEYRA_VKM=1 ./build.sh
 sh modules/build.sh
-VEYRA_DEVICES=1 VEYRA_TRUSTED_INPUT=build/input.vkm ./run.sh
+VEYRA_VKM_PRIVATE_KEY=/secure/key.pem sh modules/sign.sh build/queue.vkm build/input.vkm
+VEYRA_DEVICES=1 VEYRA_VKM_PUBLIC_KEY=/secure/public.pem ./run.sh
 ```
 
-内核与模块可独立构建。install.py 从 ELF 导出目录和 .text 安装启动镜像，不使用客体文件系统。只有控制虚拟机启动参数的可信操作者才能指定镜像。镜像没有签名验证，禁止装入不可信代码。没有 EL0 模块管理调用。启动时由根对象绑定 .system.modules.input。描述对象与原始代码分离，尚未接入持久化 Binary 对象。当前仅有一个槽位，依赖固定为常驻 virtio-mmio ABI 1，不支持模块间依赖图。
+启动器在私有临时目录验签两个镜像的快照，任一缺失或验签失败即中止。直接启动 QEMU 可绕过此宿主信任边界，尚无客体内签名验证、撤销或防降级机制。没有向 EL0 开放加载入口。根对象在 .system.modules 下登记 queue 和 input。镜像仍由宿主装入，未接入持久化 Binary。
 
-ABI 1 使用 AAPCS64 整数寄存器，禁用 SIMD。14 个小端 u64 依次为 magic、版本、机器、模块号、依赖版本、代码字节数、四组导出 ID 和相对偏移。1/2 为无参初始化和退出，3/4 分别接收 MMIO 地址和输入种类，返回 u64。只接受位置无关单页代码，内部相对分支由独立链接器处理。加载器重定位导出表，未实现外部 ELF 导入。预留 0x45600000 起一个 2 MiB 区块，代码页在 RW+XN 与 RO+X 之间切换。单调用引用串行化队列，卸载前抢占空闲状态。驱动轮询，不注册中断。重置超时隔离槽位，不回收 DMA 页。未验证 SMP 竞争和 DMA 超时注入。
+ABI 2 使用 AAPCS64。14 个小端 u64 依次为 magic、版本、机器、模块号、依赖号、代码长度、四组导出 ID 和相对偏移。queue 为模块 2，提供 bind 和 post。input 为模块 1，依赖 2，通过第三、第四入口 probe 和 event 接收提供者函数指针。前两个入口均为 init 和 exit。所有模块必须使用位置无关的单页代码。仅支持这两个槽位及固定依赖关系，尚无通用 ELF 导入或任意依赖图。
+
+从 0x45600000 预留 2 MiB，代码页分别位于偏移 0x1000 和 0x3000。加载器执行 RW+XN 到 RO+X 的权限切换。全局原子状态串行化非重入队列和加载卸载。启动失败逆序回滚，退出超时隔离整个模块组，保留 DMA 页。输入设备轮询，不注册 IRQ。
 
 ## 验收
+
+- ABI 2 更新后主机 UBSan 通过格式、PCI、GPU 记账和生命周期测试。四线程在活动引用期间进行了 40000 轮加载和卸载拒绝检查。签名快照、篡改与依赖缺失测试通过。libclang 19 AArch64 前端解析内核 C 和两个模块通过，未生成目标机可执行文件。
+- 专项测试重新绑定后通过 QMP 发送 A 键，等待内核读到 EV_KEY 按下值。该测试尚未运行。
+- 以下编译矩阵为 ABI 1 历史记录。
 
 - 主机 GCC 生成汇编通过 O0–O3 × 两种堆 × 模块开关。仅验证 C 编译阶段，未汇编 ARM64 指令。三个主机测试 vkm-format、pci、gpu-accounting 在 UBSan 下通过。PCI 配置字节和队列序号仅是边界测试数据。
 - sh tests/vkm.sh 在测试构建中检查错误 ABI、活动引用拒卸、两台输入设备复位和重新绑定及内核校验和。工作流使用 8 种配置。本轮环境无交叉 GCC、QEMU、PCI 直通和可见 GPU，未得到 Actions 运行记录。目标机启动、真实输入事件、卸载重载、Vulkan 回归均未验收。

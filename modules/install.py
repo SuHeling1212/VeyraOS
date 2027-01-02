@@ -21,11 +21,15 @@ code = binary.read_bytes()
 if not 0 < len(code) <= 4096 or len(code)%4:
     raise ValueError("invalid text")
 entries = []
-for key,name in enumerate(("init","exit","probe","event"),1):
+module,dependency,exports = {
+    "queue": (2,0,("bind","post")),
+    "input": (1,2,("probe","event")),
+}[elf.stem]
+for key,name in enumerate(("init","exit",*exports),1):
     offset = symbols["vkm_"+name]
     if offset%4 or offset>=len(code):
         raise ValueError(name)
     entries.extend((key,offset))
-# ABI 1, EM_AARCH64, input module 1, requires resident virtio-mmio v1.
-header=struct.pack("<14Q",0x314d4b56,1,183,1,1,len(code),*entries)
+# ABI 2, EM_AARCH64, module ID and required provider ID.
+header=struct.pack("<14Q",0x314d4b56,2,183,module,dependency,len(code),*entries)
 destination.write_bytes(header+code)

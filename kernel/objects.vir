@@ -202,7 +202,7 @@ class System extends . {
 }
 class KernelModule extends System {
     init(name) { super(name) }
-    public func abiVersion() { return 1 }
+    public func abiVersion() { return 2 }
     public func persistentActor() { return false }
 }
 class Root extends System {
