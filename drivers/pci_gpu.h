@@ -32,38 +32,19 @@ static U pciGpuTransport(U ecam) {
     U pci=pciFind(ecam,0x10501af4U,0,0);
     // The current BAR allocator owns only the dedicated QEMU root bus.
     if(!pci || pci>=ecam+0x100000) return 0;
-    AT(H,pci+4)=0;
-    U cursor=PCI_MMIO_START,bar[6]={0},sizes[6]={0};
-    for(U i=0;i<6;i++) {
-        U reg=pci+16+4*i;
-        W original=AT(W,reg);
-        if(original&1) continue; // no I/O BARs
-        AT(W,reg)=0xffffffffu;
-        W mask=AT(W,reg);
-        U span=0;
-        int wide=(original&6)==4;
-        if(wide) {
-            if(i==5) return 0;
-            AT(W,reg+4)=0xffffffffu;
-            U high=AT(W,reg+4);
-            span=~((high<<32)|(mask&0xfffffff0U))+1;
-        } else if(mask&0xfffffff0U) span=(W)(~(mask&0xfffffff0U)+1);
-        if(!span) { AT(W,reg)=original; if(wide) { AT(W,reg+4)=0;i++; } continue; }
-        if(span>0x20000000UL || (span&(span-1))) return 0;
-        cursor=(cursor+span-1)&~(span-1);
-        if(cursor>=PCI_MMIO_END || span>PCI_MMIO_END-cursor) return 0;
-        bar[i]=cursor; sizes[i]=span;
-        AT(W,reg)=(W)cursor|(original&15);
-        if(wide) { AT(W,reg+4)=0;i++; }
-        cursor+=span;
-    }
+    PciWindow window;
+    window.lo=PCI_MMIO_START; window.hi=PCI_MMIO_END; window.count=0;
+    PciBars device;
+    if(!pciAssign(&window,&device,pci)) return 0;
+    U *bar=device.bar,*sizes=device.size;
+    U notifySize=0;
     U common=0,notify=0,isr=0,dcfg=0,host=0,hostsize=0;
     W multiplier=0;
     U cap=AT(B,pci+0x34)&~3U;
     for(U n=0;n<48 && cap>=0x40 && cap<0xf0;n++) {
         U c=pci+cap;
         U next=AT(B,c+1)&~3U;
-        if(AT(B,c)==9 && AT(B,c+2)>=16) {
+        if(AT(B,c)==9 && AT(B,c+2)>=16 && AT(B,c+2)<=256-cap) {
             U kind=AT(B,c+3),b=AT(B,c+4);
             U offset=AT(W,c+8),length=AT(W,c+12);
             if(kind==8 && AT(B,c+2)>=24) {
@@ -73,7 +54,7 @@ static U pciGpuTransport(U ecam) {
             if(b<6 && pciBarRange(bar[b],sizes[b],offset,length)) {
                 U at=bar[b]+offset;
                 if(kind==1 && length>=56) common=at;
-                if(kind==2 && AT(B,c+2)>=20 && length>=2) { notify=at; multiplier=AT(W,c+16); }
+                if(kind==2 && AT(B,c+2)>=20 && length>=2) { notify=at; notifySize=length; multiplier=AT(W,c+16); }
                 if(kind==3 && length>=1) isr=at;
                 if(kind==4 && length>=16) dcfg=at;
                 if(kind==8 && AT(B,c+5)==1 && length>=4096) { host=at; hostsize=length; }
@@ -82,23 +63,26 @@ static U pciGpuTransport(U ecam) {
         if(next==cap) break;
         cap=next;
     }
-    if(!common||!notify||!isr||!dcfg||!host||!hostsize) return 0;
+    if(!common||!notify||!isr||!dcfg||!host||!hostsize ||
+       common%8 || notify%2 || dcfg%4 || host%4096) goto rollback;
     AT(H,pci+4)=6;
     clearWords(GPU_CTRL,4096);
     AT(B,common+20)=0;
     fence();
     AT(B,common+20)=3;
     AT(W,common)=1;
-    if(!(AT(W,common+4)&1)) return 0;
+    if(!(AT(W,common+4)&1)) goto reset;
     AT(W,common+8)=1; AT(W,common+12)=1;
     AT(W,common)=0;
-    if((AT(W,common+4)&25)!=25) return 0;
+    if((AT(W,common+4)&25)!=25) goto reset;
     AT(W,common+8)=0; AT(W,common+12)=25;
     AT(B,common+20)=11;
     fence();
-    if(!(AT(B,common+20)&8)) return 0;
+    if(!(AT(B,common+20)&8)) goto reset;
     AT(H,common+22)=0;
-    if(AT(H,common+24)<8 || AT(H,common+28)!=0) return 0;
+    if(AT(H,common+24)<8 || AT(H,common+28)!=0) goto reset;
+    U notifyOffset=(U)AT(H,common+30)*multiplier;
+    if((notifyOffset&1) || notifyOffset>notifySize-2) goto reset;
     AT(H,common+24)=8;
     AT(H,common+26)=0xffff;
     AT(U,common+32)=GPU_CTRL;
@@ -107,13 +91,20 @@ static U pciGpuTransport(U ecam) {
     fence();
     AT(H,common+28)=1;
     GPU_PCI_COMMON=common;
-    GPU_PCI_NOTIFY=notify+(U)AT(H,common+30)*multiplier;
+    GPU_PCI_NOTIFY=notify+notifyOffset;
     GPU_PCI_ISR=isr;GPU_PCI_DEV=dcfg;
     GPU_HOSTMEM=host;GPU_HOSTMEM_SIZE=hostsize;
     AT(U,GPU_CTRL+768)=pci; AT(W,GPU_CTRL+784)=25;
     AT(B,common+20)=15;
     fence();
     return 1;
+reset:
+    // No queue has been published yet. Stop decode before restoring BARs.
+    AT(B,common+20)=0;
+    fence();
+rollback:
+    pciRestore(&device);
+    return 0;
 }
 static void gpuNotify(U dev) {
     if(GPU_PCI_COMMON) AT(H,GPU_PCI_NOTIFY)=0;

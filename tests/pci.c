@@ -35,4 +35,21 @@ int main(void) {
     assert(pciBarRange(4096,4096,4092,4));
     assert(!pciBarRange(4096,4096,4092,5));
     assert(!pciBarRange(~0UL,4096,0,1));
+    PciWindow window={.lo=0x1000,.hi=0x9000};
+    assert(pciReserve(&window,1,0x2000,0x2000));
+    assert(!pciReserve(&window,2,0x3000,0x1000));
+    assert(!pciReserve(&window,2,0x8000,0x2000));
+    assert(!pciAllocate(&window,2,0x3000));
+    assert(pciAllocate(&window,2,0x2000)==0x4000);
+    assert(pciAllocate(&window,3,0x1000)==0x1000);
+    assert(!pciAllocate(&window,4,0x4000));
+    PciBars device;
+    AT(H,p+4)=2;
+    AT(W,p+16)=0x1000;
+    AT(W,p+36)=4; // invalid final 64-bit BAR
+    U before=window.count;
+    assert(!pciAssign(&window,&device,p));
+    assert(window.count==before && AT(W,p+16)==0x1000 && AT(H,p+4)==2);
+    AT(H,p+4)=6;
+    assert(!pciAssign(&window,&device,p) && AT(H,p+4)==6);
 }
