@@ -4,6 +4,7 @@ class Board {
     cpus=[false,false,false,false]
     ports=[]
     clock=false
+    pcie=0
     private func text(start,end) {
         data=[]
         pos=start
@@ -72,6 +73,7 @@ class Board {
                         if types[depth]=="virtio,mmio" and span==512 and base>=0xa000000 and base<0xa004000 and base%512==0 {
                             if not array.contains(this.ports,base) { this.ports=array.append(this.ports,base) }
                         }
+                        if types[depth]=="pci-host-ecam-generic" and base==0x3f000000 and span==0x1000000 { this.pcie=base }
                         if types[depth]=="arm,pl031" and base==0x9010000 and span==4096 { this.clock=true }
                     }
                 }

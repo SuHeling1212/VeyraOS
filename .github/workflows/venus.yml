@@ -1,0 +1,29 @@
+name: Vulkan Venus
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  lavapipe:
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    env:
+      VIRELC: compiler/virelc
+      OPT: 2
+      VEYRA_EL1_HEAP: 1
+      SDL_VIDEODRIVER: offscreen
+      EGL_PLATFORM: surfaceless
+      LIBGL_ALWAYS_SOFTWARE: '1'
+      VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
+      RENDER_SERVER_EXEC_PATH: /usr/libexec/virgl_render_server
+    steps:
+      - run: apt-get update && apt-get install -y ca-certificates git python3 openjdk-21-jdk-headless gcc-aarch64-linux-gnu qemu-system-arm qemu-system-gui virgl-server mesa-vulkan-drivers libgl1-mesa-dri glslang-tools
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SuHeling1212/Virel
+          ref: 346fbcd467981ac95854f8c6618cd77a97aadbaa
+          path: compiler
+      - run: python3 tests/venus_probe.py
+      - run: python3 tests/vulkan_device.py
+      - run: python3 tests/vulkan_access.py
+      - run: python3 tests/vulkan_triangle.py

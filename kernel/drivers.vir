@@ -200,7 +200,7 @@ class Peripherals {
     keyboard=null(Keyboard)
     mouse=null(Mouse)
     display=null(Display)
-    func discover(ports,reg,tree,devices) {
+    func discover(ports,reg,tree,devices,pcie) {
         for port in ports {
             kind=native.peripheralInit(port)
             item=null(.)
@@ -219,6 +219,17 @@ class Peripherals {
                 reg.adopt(item)
                 assert(tree.bind(reg.root(),devices,item.name(),item))
             }
+        }
+        if not this.display.exists() and pcie!=0 and native.pciGPUInit(pcie)==1 {
+            this.display=new Display()
+            reg.adopt(this.display)
+            assert(tree.bind(reg.root(),devices,this.display.name(),this.display))
+            status=native.probeVenus()
+            if status==6 {
+                io.println("Vulkan API version")
+                io.println(native.venusReplyWord(3))
+                io.println("Venus transport verified")
+            } else { io.println(status);io.println("Venus unavailable; CPU graphics remain active") }
         }
     }
     func event(reg,actor,name) {

@@ -262,7 +262,7 @@ if netNode.exists() {
     assert(tree.bind(root,network,"udp",udpNode))
 }
 peripherals=new Peripherals()
-if detected { peripherals.discover(board.ports,registry,tree,hardware) }
+if detected { peripherals.discover(board.ports,registry,tree,hardware,board.pcie) }
 mountClasses(registry,tree,classes,bootstrap.manifest())
 assert(tree.lookup(root,".classes.Root").type()=="Class")
 assert(tree.lookup(root,".classes.rootType").name()==".")

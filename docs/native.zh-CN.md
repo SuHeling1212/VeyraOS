@@ -35,13 +35,19 @@ JDK 与交叉编译工具在构建宿主运行。QEMU 10.0.13 ARM64 virt、Corte
 | tests 下的 launch_oom.py、retire_oom.py、exit_oom.py | 四核 320 MiB，实际分配失败、重试和退出回收，非内核堆页归零 |
 | python3 tests/surface_native.py | 320 MiB，隔离、分配失败回滚、退出释放 |
 | OPT=0 至 3 分别运行 python3 tests/inspector.py | 四核，八帧 QMP 抓图，每帧 PPM 307215 字节。键盘选择、进入、返回、鼠标移动、点击、滚动、Esc 退出 |
-| python3 tests/venus_probe.py | 宿主启用 SDL offscreen、GL、virglrenderer 1.1.0、virgl_render_server 和 Mesa 25.0.7 llvmpipe。探测收到栅栏并释放资源 |
+| python3 tests/venus_probe.py | PCI BAR、Venus capset 4、回复 blob 映射、真实 Vulkan 版本响应及资源回收 |
+| python3 tests/vulkan_device.py | 独立 EL0 应用创建真实实例、物理设备、逻辑设备和图形队列 |
+| python3 tests/vulkan_triangle.py | SPIR-V 顶点/片元着色器，离屏 64×64；实际读回 1152 个绿色像素及 2944 个黑色像素，验证中点、角点及资源销毁 |
 
-默认使用 VirtIO-GPU 2D。设置 VEYRA_VENUS=1 才请求 GL 设备，需能启动带 blob、venus、hostmem 的 QEMU。测试宿主无 DRM 节点，egl-headless 失败。使用 SDL_VIDEODRIVER=offscreen、EGL_PLATFORM=surfaceless、LIBGL_ALWAYS_SOFTWARE=1 和宿主的 Lavapipe ICD 完成传输测试。设备能力协商、查询 capset 4、上下文、HOST3D 回复 blob、提交版本请求和栅栏均有控制队列应答。协议参考 Mesa Venus、virglrenderer 1.1.0 的 venus-protocol 及 VirtIO GPU UAPI。
+## Vulkan 初始支持
 
-尚未从客户机映射并读取回复，也没有 Vulkan 设备、着色器、三角形或 Virel Vulkan 绑定。GL 设备的 QMP screendump 返回 no surface。软件 Vulkan 宿主不能证明客户机支持 Vulkan。GL 模式失败需换回默认 2D 设备，尚无自动重启切换。
+默认采用无需 Vulkan 的 VirtIO-GPU 2D/CPU 图形路径。设置 `VEYRA_DEVICES=1 VEYRA_VENUS=1` 请求现代 VirtIO-GPU PCI Venus 设备；若 QEMU 未提供该属性，启动脚本明确退回 CPU scanout。若宿主 GL 初始化失败，改用默认 2D 启动，不隐式重复运行已经启动的内核。PCI FDT 发现、BAR 和 shared memory capability 校验、HOST3D blob 映射均由内核完成，所有物理映射限制在 EL1，资源关闭前取消映射并失效 TLB。
 
-上述结果仅覆盖列出的测试。旧 CI 中依赖串口控制协议的网络、堆、进程、合成等脚本仍需迁移，不能视为完整回归通过。
+`sdk/vulkan.vir` 是独立用户态的初始 Venus 客户端，不是完整 Vulkan ICD。它将标准 Vulkan 操作编码为 Venus 协议，并通过已授权的图形进程专属 syscall 340–347 跨过 EL0/EL1；普通进程无该权限。没有在内核放入着色器、应用程序或解释器。提供实例、设备、队列、图像、内存、缓冲区、着色器、渲染管线、命令缓冲区、同步、GPU→CPU 读回和销毁。回复来自真实 host-visible 内存，不用栅栏本身冒充 Vulkan 成功。传输每次最多 495 个 32 位字，当前只支持一个独占的图形进程和最多 2 MiB 的导出缓冲区。
+
+本地验证使用 QEMU 10.0.13、virglrenderer 1.1.0 和 Mesa Lavapipe，宿主没有物理 DRM GPU 节点，Vulkan API 响应为 1.3.309。CPU 后端软件执行 Vulkan，不代表物理 GPU 加速；没有验证原生 ARM GPU 驱动、Vulkan WSI/交换链或完整 Khronos CTS。离屏渲染读回与桌面合成/显示是不同路径。
+
+复现环境：Debian trixie，安装 qemu-system-arm、qemu-system-gui、virgl-server、Mesa Vulkan 驱动、glslang-tools、AArch64 GCC、JDK 21；设 `SDL_VIDEODRIVER=offscreen EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json RENDER_SERVER_EXEC_PATH=/usr/libexec/virgl_render_server`，依序运行上述三个测试。独立 Venus CI 验证软件 Vulkan；普通 ARM64 CI 继续测试 CPU 图形、真实合成和其他回归。
 
 ## 回归测试的专用驱动
 

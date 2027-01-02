@@ -503,6 +503,7 @@ class Jobs {
             if not candidate.exists() or not this.peripherals.display.exists() { return 0 }
         }
         if candidate!=this.graphicsOwner {
+            if this.graphicsOwner.exists() and native.venusClose(this.graphicsOwner.context)!=1 { return 0 }
             // Discard queued events from the prior focus before publishing.
             for (i=0;i<8;i++) {
                 native.inputEvent(1)
@@ -1273,6 +1274,7 @@ class Jobs {
             }
         }
         if not j.contextReleased {
+            if native.venusClose(j.context)!=1 { io.println("Venus resource teardown failed") }
             if not this.closeSurface(j) { return false }
             j.closeEndpoint()
             j.releasePages()
@@ -1325,6 +1327,21 @@ class Jobs {
     }
     private func syscall(t,registry,screen,space,devices) {
         op=native.eventValue(t.context)
+        if op>=340 and op<=347 {
+            job=t.job
+            reply=0
+            if job==this.graphicsOwner and t.context==job.context and not job.closing and job.messageReady() {
+                if op==340 { reply=native.venusOpen(job.context) }
+                else if op==341 { reply=native.venusSubmit(job.context,native.messageRead(job.context,0)) }
+                else if op==342 { reply=native.venusRead(job.context,native.messageRead(job.context,0)) }
+                else if op==343 { reply=native.venusExport(job.context) }
+                else if op==344 { reply=native.venusPixel(job.context,native.messageRead(job.context,0)) }
+                else if op==345 { reply=native.venusReleaseExport(job.context) }
+                else if op==346 { reply=native.venusClose(job.context) }
+                else if op==347 { reply=native.venusReadPixels(job.context) }
+            }
+            t.answer(reply);return
+        }
         if op>=295 and op<=298 {
             result=0
             try { result=this.uploadOp(t,op) } catch failure { result=0 }

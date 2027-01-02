@@ -1,0 +1,238 @@
+// Bounded native Venus subset. Wire layouts follow the public Venus protocol.
+// Handles are guest-generated numeric identities, not host pointers.
+namespace vulkan {
+    func join(parts) {
+        result=[]
+        for part in parts { for word in part { result=array.append(result,word) } }
+        return result
+    }
+    func wide(n) {
+        if n<0 or n>=18446744073709551616 { throw "invalid wide integer" }
+        return [n%4294967296,math.floor(n/4294967296)]
+    }
+    func structure(kind,body) { return vulkan.join([[kind,0,0],body]) }
+    func header(op,id) { return vulkan.join([[op,1],vulkan.wide(id)]) }
+    func newObject(op,device,description,id) {
+        return vulkan.join([vulkan.header(op,device),[1,0],description,[0,0,1,0],vulkan.wide(id)])
+    }
+    class Context {
+        version=0
+        instance=10
+        physical=11
+        device=12
+        queue=13
+        family=-1
+        private live=false
+        private instanceLive=false
+        private deviceLive=false
+        init() {
+            CPU.invoke(62001)
+            version=CPU.invoke(340)
+            if version==0 { throw "Vulkan transport unavailable" }
+            this.version=version;this.live=true
+        }
+        public func request(words,count) {
+            if not this.live or #words<1 or #words>495 or count<1 or count>1024 { throw "invalid Vulkan message" }
+            Shared.store(512,#words)
+            for (i=0;i<#words;i++) { Shared.store(513+i,words[i]) }
+            if CPU.invoke(341)!=1 { throw "Vulkan submission failed" }
+            reply=array.fill(count,0)
+            for (i=0;i<count;i++) {
+                Shared.store(512,i)
+                reply[i]=CPU.invoke(342)
+            }
+            if reply[0]!=words[0] { throw "Vulkan reply mismatch" }
+            return reply
+        }
+        public func result(words) {
+            r=this.request(words,2)
+            if r[1]!=0 { io.println(r[1]);throw "Vulkan operation failed" }
+            return true
+        }
+        public func createDevice() {
+            app=vulkan.structure(0,[0,0,0,0,0,0,4198400])
+            info=vulkan.structure(1,vulkan.join([[0,1,0],app,[0,0,0,0,0,0]]))
+            assert(this.result(vulkan.join([[0,1,1,0],info,[0,0,1,0],vulkan.wide(this.instance)])))
+            this.instanceLive=true
+            r=this.request(vulkan.join([vulkan.header(2,this.instance),[1,0,0,0,0]]),7)
+            assert(r[1]==0 and r[4]>0)
+            r=this.request(vulkan.join([vulkan.header(2,this.instance),[1,0,1,1,0],vulkan.wide(this.physical)]),9)
+            assert((r[1]==0 or r[1]==5) and r[4]>0)
+            r=this.request(vulkan.join([vulkan.header(7,this.physical),[1,0,0,0,0]]),6)
+            count=r[3]
+            if count<1 or count>64 { throw "invalid queue families" }
+            r=this.request(vulkan.join([vulkan.header(7,this.physical),[1,0,count,count,0]]),6+6*count)
+            for (i=0;i<count;i++) {
+                flags=r[6+6*i]
+                if flags%2==1 and r[7+6*i]>0 { this.family=i;break }
+            }
+            if this.family<0 { throw "no graphics queue" }
+            q=vulkan.structure(2,[0,this.family,1,1,0,1065353216])
+            ci=vulkan.structure(3,vulkan.join([[0,1,1,0],q,[0,0,0,0,0,0,0,0]]))
+            devReply=this.request(vulkan.newObject(11,this.physical,ci,this.device),6)
+            assert(devReply[1]==0 and devReply[4]==this.device)
+            this.deviceLive=true
+            qi=[1000145003,1,0,1000384005,0,0,1,0,this.family,0]
+            queueCommand=vulkan.join([vulkan.header(155,this.device),[1,0],qi,[1,0],vulkan.wide(this.queue)])
+            r=this.request(queueCommand,5)
+            assert(r[1]==1)
+            return true
+        }
+        public func create(op,description,id) {
+            return this.result(vulkan.newObject(op,this.device,description,id))
+        }
+        public func releaseObject(op,id) {
+            this.request(vulkan.join([vulkan.header(op,this.device),vulkan.wide(id),[0,0]]),1)
+            return true
+        }
+        private func memoryFlags() {
+            props=this.request(vulkan.join([vulkan.header(8,this.physical),[1,0,32,0,16,0]]),70)
+            n=props[3]
+            if n<1 or n>32 { throw "invalid Vulkan memory types" }
+            flags=array.fill(n,0)
+            for (i=0;i<n;i++) { flags[i]=props[6+2*i] }
+            return flags
+        }
+        private func chooseMemory(bits,flags,host) {
+            fallback=-1
+            for (i=0;i<#flags;i++) {
+                if math.floor(bits/(2**i))%2==0 { continue }
+                if host {
+                    if math.floor(flags[i]/2)%4==3 { return i }
+                } else {
+                    if flags[i]%2==1 { return i }
+                    if fallback<0 { fallback=i }
+                }
+            }
+            if not host and fallback>=0 { return fallback }
+            throw "no compatible Vulkan memory"
+        }
+        public func allocateFor(op,object,id,host) {
+            req=this.request(vulkan.join([vulkan.header(op,this.device),vulkan.wide(object),[1,0]]),8)
+            size=req[3]+4294967296*req[4]
+            type=this.chooseMemory(req[7],this.memoryFlags(),host)
+            assert(this.create(21,vulkan.structure(5,vulkan.join([vulkan.wide(size),[type]])),id))
+            bind=29
+            if op==30 { bind=28 }
+            assert(this.result(vulkan.join([vulkan.header(bind,this.device),vulkan.wide(object),vulkan.wide(id),[0,0]])))
+            return size
+        }
+        private func shader(stage,id,words) {
+            info=vulkan.structure(16,vulkan.join([[0],vulkan.wide(4*#words),vulkan.wide(#words),words]))
+            return this.create(59,info,id)
+        }
+        private func positiveFloat(n) {
+            if n<1 or math.floor(n)!=n { throw "invalid float dimension" }
+            e=0
+            while 2**(e+1)<=n { e++ }
+            return (127+e)*8388608+(n/(2**e)-1)*8388608
+        }
+        // Minimal programmable offscreen graphics pipeline. Both shader
+        // binaries are supplied by the calling EL0 program. The GPU produces
+        // the pixels, then a Vulkan copy transfers them into mapped memory.
+        public func render(vertex,fragment,width,height) {
+            if not this.deviceLive or width<1 or height<1 or width>256 or height>256 { throw "invalid Vulkan target" }
+            img=20; imem=21; view=22; rp=23; fb=24; vs=25; fs=26; layout=27; pipe=28
+            buf=29; bmem=30; pool=31; cmd=32; fence=33
+            // R8G8B8A8_UNORM, COLOR_ATTACHMENT | TRANSFER_SRC.
+            assert(this.create(54,vulkan.structure(14,[0,1,37,width,height,1,1,1,1,0,17,0,0,0,0,0]),img))
+            imageBytes=this.allocateFor(31,img,imem,false)
+            assert(imageBytes>0)
+            assert(this.create(57,vulkan.structure(15,vulkan.join([[0],vulkan.wide(img),[1,37,0,0,0,0,1,0,1,0,1]])),view))
+            // Store the color attachment and transition it to TRANSFER_SRC.
+            attachment=[0,37,1,1,0,2,1,0,6]
+            subpass=[0,0,0,0,0,1,1,0,0,2,0,0,0,0,0,0,0]
+            dependency=[0,4294967295,1024,4096,256,2048,0]
+            rpInfo=vulkan.structure(38,vulkan.join([[0,1,1,0],attachment,[1,1,0],subpass,[1,1,0],dependency]))
+            assert(this.create(82,rpInfo,rp))
+            fbInfo=vulkan.structure(37,vulkan.join([[0],vulkan.wide(rp),[1,1,0],vulkan.wide(view),[width,height,1]]))
+            assert(this.create(80,fbInfo,fb))
+            assert(this.shader(1,vs,vertex) and this.shader(16,fs,fragment))
+            assert(this.create(68,vulkan.structure(30,[0,0,0,0,0,0,0]),layout))
+            // "main" NUL-terminated, padded to an aligned two-word string.
+            stages=vulkan.join([
+                vulkan.structure(18,vulkan.join([[0,1],vulkan.wide(vs),[5,0,1852399981,0,0,0]])),
+                vulkan.structure(18,vulkan.join([[0,16],vulkan.wide(fs),[5,0,1852399981,0,0,0]]))
+            ])
+            vertexInput=vulkan.structure(19,[0,0,0,0,0,0,0])
+            assembly=vulkan.structure(20,[0,3,0])
+            viewport=vulkan.structure(22,[0,1,1,0,0,0,this.positiveFloat(width),this.positiveFloat(height),0,1065353216,1,1,0,0,0,width,height])
+            raster=vulkan.structure(23,[0,0,0,0,0,0,0,0,0,0,1065353216])
+            sample=vulkan.structure(24,[0,1,0,0,0,0,0,0])
+            blend=vulkan.structure(26,[0,0,0,1,1,0,0,0,0,0,0,0,0,15,4,0,0,0,0,0])
+            pipelineInfo=vulkan.structure(28,vulkan.join([[0,2,2,0],stages,[1,0],vertexInput,[1,0],assembly,[0,0,1,0],viewport,[1,0],raster,[1,0],sample,[0,0,1,0],blend,[0,0],vulkan.wide(layout),vulkan.wide(rp),[0,0,0,4294967295]]))
+            assert(this.result(vulkan.join([vulkan.header(65,this.device),[0,0,1,1,0],pipelineInfo,[0,0,1,0],vulkan.wide(pipe)])))
+            assert(this.create(50,vulkan.structure(12,vulkan.join([[0],vulkan.wide(width*height*4),[2,0,0,0,0]])),buf))
+            bufferBytes=this.allocateFor(30,buf,bmem,true)
+            assert(this.exportMemory(bmem,bufferBytes))
+            assert(this.create(85,vulkan.structure(39,[0,this.family]),pool))
+            alloc=vulkan.structure(40,vulkan.join([vulkan.wide(pool),[0,1]]))
+            assert(this.result(vulkan.join([vulkan.header(88,this.device),[1,0],alloc,[1,0],vulkan.wide(cmd)])))
+            assert(this.result(vulkan.join([vulkan.header(90,cmd),[1,0],vulkan.structure(42,[1,0,0])])))
+            // Clear black with opaque alpha, then execute the supplied shaders.
+            clear=[0,2,4,0,0,0,0,1065353216]
+            begin=vulkan.structure(43,vulkan.join([vulkan.wide(rp),vulkan.wide(fb),[0,0,width,height,1,1,0],clear]))
+            this.request(vulkan.join([vulkan.header(133,cmd),[1,0],begin,[0]]),1)
+            this.request(vulkan.join([vulkan.header(93,cmd),[0],vulkan.wide(pipe)]),1)
+            this.request(vulkan.join([vulkan.header(106,cmd),[3,1,0,0]]),1)
+            this.request(vulkan.header(135,cmd),1)
+            copy=[0,0,0,0,1,0,0,1,0,0,0,width,height,1]
+            this.request(vulkan.join([vulkan.header(116,cmd),vulkan.wide(img),[6],vulkan.wide(buf),[1,1,0],copy]),1)
+            barrier=vulkan.structure(46,[4096,8192])
+            this.request(vulkan.join([vulkan.header(126,cmd),[4096,16384,0,1,1,0],barrier,[0,0,0,0,0,0]]),1)
+            assert(this.result(vulkan.header(91,cmd)))
+            assert(this.create(35,vulkan.structure(8,[0]),fence))
+            submit=vulkan.structure(4,vulkan.join([[0,0,0,0,0,1,1,0],vulkan.wide(cmd),[0,0,0]]))
+            assert(this.result(vulkan.join([vulkan.header(18,this.queue),[1,1,0],submit,vulkan.wide(fence)])))
+            finished=false
+            start=CPU.invoke(8)
+            while CPU.invoke(8)-start<15000 {
+                status=this.request(vulkan.join([vulkan.header(38,this.device),vulkan.wide(fence)]),2)
+                if status[1]==0 { finished=true;break }
+                if status[1]!=1 { throw "Vulkan fence failed" }
+                CPU.invoke(1001)
+            }
+            if not finished { throw "Vulkan render timed out" }
+            pixels=array.fill(width*height,0)
+            offset=0
+            while offset<#pixels {
+                n=#pixels-offset
+                if n>511 { n=511 }
+                Shared.store(512,offset);Shared.store(513,n)
+                if CPU.invoke(347)!=n { throw "Vulkan framebuffer readback failed" }
+                for (i=0;i<n;i++) { pixels[offset+i]=Shared.load(513+i) }
+                offset+=n
+            }
+            assert(this.releaseExport())
+            assert(this.releaseObject(36,fence))
+            assert(this.releaseObject(86,pool))
+            assert(this.releaseObject(67,pipe))
+            assert(this.releaseObject(69,layout))
+            assert(this.releaseObject(60,vs) and this.releaseObject(60,fs))
+            assert(this.releaseObject(81,fb) and this.releaseObject(83,rp))
+            assert(this.releaseObject(58,view) and this.releaseObject(55,img))
+            assert(this.releaseObject(51,buf))
+            assert(this.releaseObject(22,imem) and this.releaseObject(22,bmem))
+            return pixels
+        }
+        public func exportMemory(id,bytes) {
+            Shared.store(512,id);Shared.store(513,bytes)
+            return CPU.invoke(343)==1
+        }
+        public func word(index) { Shared.store(512,index);return CPU.invoke(344) }
+        public func releaseExport() { return CPU.invoke(345)==1 }
+        public func close() {
+            if not this.live { return true }
+            if this.deviceLive {
+                this.request(vulkan.join([vulkan.header(12,this.device),[0,0]]),1)
+                this.deviceLive=false
+            }
+            if this.instanceLive {
+                this.request(vulkan.join([vulkan.header(1,this.instance),[0,0]]),1)
+                this.instanceLive=false
+            }
+            this.live=false
+            return CPU.invoke(346)==1
+        }
+    }
+}

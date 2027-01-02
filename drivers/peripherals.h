@@ -32,11 +32,35 @@ static int setupPeripheral(U dev,U queue) {
     return 1;
 }
 
+#include "pci_gpu.h"
+
+static int gpuExchange(W size,U op) {
+    U dev=AT(U,GPU_CTRL+768),req=GPU_CTRL+1024,reply=GPU_CTRL+3072;
+    if(!dev||size>2048||size<24) return 0;
+    AT(U,GPU_CTRL)=req; AT(W,GPU_CTRL+8)=size;
+    AT(H,GPU_CTRL+12)=1; AT(H,GPU_CTRL+14)=1;
+    AT(U,GPU_CTRL+16)=reply; AT(W,GPU_CTRL+24)=64; AT(H,GPU_CTRL+28)=2;
+    netPost(GPU_CTRL,0);
+    gpuNotify(dev);
+    U start=virel_u64_0_clockMillis();
+    while(AT(H,GPU_CTRL+514)!=AT(H,GPU_CTRL+258)) {
+        if(op==0x209) virel_u64_2_waitIRQ(62500,0);
+        if(virel_u64_0_clockMillis()-start>5000) {
+            gpuReset(dev); return 0;
+        }
+    }
+    fence();
+    gpuAck(dev);
+    if(op==0x208) return AT(W,reply)==0x1106;
+    if(op==0x108) return AT(W,reply)==0x1102 && AT(W,reply+24)==4 && AT(W,reply+32)>0;
+    if(op==0x207 && (!(AT(W,reply+4)&1) || AT(U,reply+8)!=AT(U,req+8))) return 0;
+    return AT(W,reply)==0x1100;
+}
 static int gpuRegion(U op,U x,U y,U width,U height) {
     U dev=AT(U,GPU_CTRL+768);
-    U req=GPU_CTRL+1024,reply=req+128;
+    U req=GPU_CTRL+1024,reply=GPU_CTRL+3072;
     if(!dev) return 0;
-    clearWords(req,192);
+    clearWords(req,3072);
     AT(W,req)=op;
     W size=0;
     if(op==0x10c) { // HOST3D, MAPPABLE, blob_id 0: Venus reply SHM
@@ -46,14 +70,21 @@ static int gpuRegion(U op,U x,U y,U width,U height) {
         AT(W,req+32)=1;
         AT(U,req+48)=4096;
         size=56;
+    } else if(op==0x208) {
+        AT(W,req+24)=x?x:2;
+        AT(U,req+32)=y;
+        size=40;
+    } else if(op==0x209) {
+        AT(W,req+24)=x?x:2;
+        size=32;
     } else if(op==0x102) {
-        AT(W,req+24)=2;
+        AT(W,req+24)=x?x:2;
         size=32;
     } else if(op==0x207) {
         // Venus wire types from virglrenderer 1.1.0 venus-protocol.
         // Configure a reply stream, then request vkEnumerateInstanceVersion.
         // Only an actual mapped and validated reply can establish API support.
-        AT(W,req+4)=1; AT(U,req+8)=1; AT(W,req+16)=1;
+        AT(W,req+4)=3; AT(U,req+8)=1; AT(W,req+16)=1;
         AT(W,req+24)=52;
         AT(W,req+32)=178; AT(U,req+40)=1;
         AT(W,req+48)=2; AT(W,req+60)=4096;
@@ -85,42 +116,71 @@ static int gpuRegion(U op,U x,U y,U width,U height) {
         else if(op==0x105) { AT(U,req+40)=4*(y*VIEW_W+x); AT(W,req+48)=1; size=56; }
         else { AT(W,req+40)=1; size=48; }
     }
-    AT(U,GPU_CTRL)=req; AT(W,GPU_CTRL+8)=size;
-    AT(H,GPU_CTRL+12)=1; AT(H,GPU_CTRL+14)=1;
-    AT(U,GPU_CTRL+16)=reply; AT(W,GPU_CTRL+24)=64; AT(H,GPU_CTRL+28)=2;
-    netPost(GPU_CTRL,0);
-    REG(80)=0;
-    U start=virel_u64_0_clockMillis();
-    while(AT(H,GPU_CTRL+514)!=AT(H,GPU_CTRL+258)) {
-        if(virel_u64_0_clockMillis()-start>500) {
-            REG(112)=0; AT(U,GPU_CTRL+768)=0; return 0;
-        }
-    }
-    fence();
-    REG(100)=REG(96);
-    if(op==0x108) return AT(W,reply)==0x1102 && AT(W,reply+24)==4 && AT(W,reply+32)>0;
-    if(op==0x207 && (!(AT(W,reply+4)&1) || AT(U,reply+8)!=1)) return 0;
-    return AT(W,reply)==0x1100;
+    return gpuExchange(size,op);
 }
 static int gpuRequest(U op) { return gpuRegion(op,0,0,VIEW_W,VIEW_H); }
 // Diagnostic only. Successful context lifetime does not imply a Vulkan ICD.
 U virel_u64_0_probeVenus(void) {
     U dev=AT(U,GPU_CTRL+768);
     if(!dev || AT(W,GPU_CTRL+784)!=25) return 0;
-    W count=REG(268);
+    W count=gpuCapsetCount(dev);
     if(count>64) return 0;
     for(W i=0;i<count;i++) {
         if(!gpuRegion(0x108,i,0,0,0)) continue;
         if(!gpuRequest(0x200)) return 1;
         int blob=gpuRequest(0x10c);
+        int mapped=blob && GPU_HOSTMEM && gpuRequest(0x208);
+        if(mapped) { clearWords(GPU_HOSTMEM,4096); AT(W,GPU_HOSTMEM)=0xfeedcafeU; fence(); }
         int submitted=blob && gpuRequest(0x207);
-        int released=!blob || gpuRequest(0x102);
-        if(!gpuRequest(0x201) || !released) return 2;
+        if(mapped && submitted) {
+            fence();
+            // Reply fields are inspected by the calling probe. No successful
+            // response is inferred from the fence alone.
+            GPU_VERSION=AT(W,GPU_HOSTMEM+16);
+            AT(W,GPU_CTRL+844)=AT(W,GPU_HOSTMEM);
+            AT(W,GPU_CTRL+848)=AT(W,GPU_HOSTMEM+4);
+            AT(W,GPU_CTRL+852)=AT(W,GPU_HOSTMEM+8);
+            AT(W,GPU_CTRL+856)=AT(W,GPU_HOSTMEM+12);
+        }
+        // End the Venus stream/context before dropping its host-visible resource.
+        int contextReleased=gpuRequest(0x201);
+        if(mapped) {
+            // No guest mapping of the blob may survive UNMAP. Drop the
+            // entire host-visible region (not the control/notify BARs) and
+            // invalidate before the device's asynchronous memory teardown.
+            for(U addr=GPU_HOSTMEM;addr<GPU_HOSTMEM+GPU_HOSTMEM_SIZE;addr+=BLOCK)
+                WORD(TABLES+4096+8*(addr>>21))=0;
+            invalidate();
+        }
+        int unmapped=!mapped || gpuRequest(0x209);
+        AT(W,GPU_CTRL+860)=mapped+2*submitted+4*unmapped+8*contextReleased;
+        int released=!blob || (unmapped && gpuRequest(0x102));
+        if(!contextReleased || !released) { GPU_VERSION=0; return 2; }
         if(!blob) return 3;
-        return submitted?5:4;
+        if(mapped && submitted && AT(W,GPU_CTRL+844)==137 && AT(W,GPU_CTRL+848)==0 && AT(W,GPU_CTRL+852)==1 && GPU_VERSION>=0x400000) return 6;
+        GPU_VERSION=0; return submitted?5:4;
     }
     return 0;
 }
+U virel_u64_1_venusReplyWord(U word) {
+    if(word==5) return AT(W,GPU_CTRL+860);
+    if(word==6) return GPU_HOSTMEM;
+    if(word==7) return GPU_HOSTMEM_SIZE;
+    if(word<5) {
+        if(word==3) return GPU_VERSION;
+        if(word==4) return AT(W,GPU_CTRL+856);
+        return AT(W,GPU_CTRL+844+word*4);
+    }
+    return 0;
+}
+U virel_u64_1_pciGPUInit(U ecam) {
+    if(AT(U,GPU_CTRL+768)||!pciGpuTransport(ecam)) return 0;
+    clearWords(PIXELS,VIEW_W*VIEW_H*4);
+    if(!gpuRequest(0x101) || !gpuRequest(0x106) || !gpuRequest(0x103) ||
+       !gpuRequest(0x105) || !gpuRequest(0x104)) return 0;
+    return 1;
+}
+#include "venus_session.h"
 U virel_u64_0_presentView(void) {
     return gpuRequest(0x105) && gpuRequest(0x104);
 }
