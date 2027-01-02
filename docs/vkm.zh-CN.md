@@ -48,3 +48,7 @@ VEYRA_DEVICES=1 VEYRA_VKM_PUBLIC_KEY=/secure/public.pem ./run.sh
 - [Mesa RADV 架构](https://docs.mesa3d.org/drivers/radv.html) 与 [移植目标目录](https://gitlab.freedesktop.org/mesa/mesa/-/tree/main/src/amd/vulkan)。计划在 EL0 替换 winsys 对 DRM/libdrm 的依赖，保留 Vulkan 和着色器编译在 EL0。只核对了架构文档，未锁定 Mesa 版本或审核具体文件。
 - 基线根目录 LICENSE、LICENSE.md、LICENSE.txt、COPYING、COPYING.md 未找到。项目授权范围未确认。未引入上游寄存器、初始化、提交、着色器代码或固件。固件版本和再分发许可均待核实。
 - 后续验收依次为 VKM 真机或 QEMU 输入测试、AMD 设备身份与固件、初始化、显存映射、命令提交、硬件 fence、EL0 SPIR-V 渲染。所有 AMD 硬件阶段未验证。
+
+### 适配器活动引用
+
+LIVE 低位按内核适配器分配。输入占位 0，独立 AMD 只读探测预留位 1。同一适配器再次进入立即失败，不同位可同时持有。释放用原子按位清除。任何活动位都会阻止图变更，包括模块退出和代码页回收。共享可变提供者的调用必须共用同一位或由提供者自己同步。异步 DMA 和 IRQ 的生命周期仍需单独跟踪。

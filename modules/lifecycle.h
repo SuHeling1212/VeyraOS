@@ -7,6 +7,22 @@ static int vkClaim(U expected,U next) {
 static void vkPublish(U value) {
     __atomic_store_n(&VK_GATE,value,__ATOMIC_RELEASE);
 }
+// One bit per independent non-reentrant adapter. Lifecycle writers can
+// claim only the exact LIVE state. Never overwrite another adapter's pin.
+#define VK_INPUT_PIN 1UL
+#define VK_AMD_PIN 2UL
+static int vkPin(U bit) {
+    if(!bit || bit>=VK_LIVE || (bit&(bit-1))) return 0;
+    U state=__atomic_load_n(&VK_GATE,__ATOMIC_ACQUIRE);
+    while((state&(VK_BUSY|VK_LIVE|bit))==VK_LIVE) {
+        if(vkClaim(state,state|bit)) return 1;
+        state=__atomic_load_n(&VK_GATE,__ATOMIC_ACQUIRE);
+    }
+    return 0;
+}
+static void vkUnpin(U bit) {
+    __atomic_fetch_and(&VK_GATE,~bit,__ATOMIC_RELEASE);
+}
 static U vkReverse(U mask) {
     for(U i=VK_GRAPH->count;i;i--) {
         U slot=VK_GRAPH->order[i-1];

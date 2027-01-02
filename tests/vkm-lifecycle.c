@@ -38,6 +38,11 @@ static U vkStop(U slot) {
 static void *contend(void *unused) {
     (void)unused;
     for(int i=0;i<10000;i++) {
+        assert(!vkPin(VK_INPUT_PIN));
+        if(vkPin(VK_AMD_PIN)) {
+            assert(!vkPin(VK_AMD_PIN) && !vkUnload());
+            vkUnpin(VK_AMD_PIN);
+        }
         assert(!vkUnload() && !vkLoad());
         assert(!vkDisable(101) && !vkEnable(101));
     }
@@ -82,11 +87,15 @@ int main(void) {
     assert(!vkEnable(101) && NODE(5).ready && starts==stops+1);
     failStart=0;
     assert(vkEnable(101) && starts==stops+5);
-    assert(vkClaim(VK_LIVE,VK_LIVE+1));
+    assert(vkPin(VK_INPUT_PIN));
     pthread_t workers[4];
     for(int i=0;i<4;i++) assert(!pthread_create(&workers[i],0,contend,0));
     for(int i=0;i<4;i++) assert(!pthread_join(workers[i],0));
-    vkPublish(VK_LIVE);
+    assert(!vkPin(0) && !vkPin(3) && !vkPin(VK_LIVE) && !vkPin(VK_BUSY));
+    assert(vkPin(VK_AMD_PIN));
+    vkUnpin(VK_INPUT_PIN);
+    assert(!vkUnload() && !vkDisable(101));
+    vkUnpin(VK_AMD_PIN);
     assert(vkUnload() && !gate && starts==stops);
     reset(VK_MAX);
     for(U i=1;i<VK_MAX;i++) needs(i,i+1);

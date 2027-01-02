@@ -140,7 +140,7 @@ static U vkStop(U slot) {
 #include "../modules/lifecycle.h"
 // The device adapter owns ID 1. It cannot choose an arbitrary EL1 target.
 static U vkCall(U id,U arg) {
-    if(!VK_INSTALLED || (id!=3 && id!=4) || !vkClaim(VK_LIVE,VK_LIVE+1)) return 0;
+    if(!VK_INSTALLED || (id!=3 && id!=4) || !vkPin(VK_INPUT_PIN)) return 0;
     U slot=vkFind(VK_GRAPH,1),result=0;
     VkNode *n=VK_GRAPH->nodes+slot;
     if(slot && n->ready) {
@@ -148,6 +148,6 @@ static U vkCall(U id,U arg) {
         if(id==3 && result==1) VK_KEY_PORT=arg;
         if(id==3 && result==2) VK_PTR_PORT=arg;
     }
-    vkPublish(VK_LIVE);
+    vkUnpin(VK_INPUT_PIN);
     return result;
 }

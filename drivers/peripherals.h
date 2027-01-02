@@ -410,8 +410,8 @@ U virel_u64_0_moduleCycle(void) {
 #ifdef VEYRA_VKM
     if(!AT(U,INPUT_KEY+768) || !AT(U,INPUT_PTR+768)) return 0;
     U key=AT(U,INPUT_KEY+768),ptr=AT(U,INPUT_PTR+768);
-    if(!vkClaim(VK_LIVE,VK_LIVE+1) || vkUnload() || vkDisable(1)) return 0;
-    vkPublish(VK_LIVE);
+    if(!vkPin(VK_INPUT_PIN) || vkUnload() || vkDisable(1)) return 0;
+    vkUnpin(VK_INPUT_PIN);
     if(vkDisable(2) || !vkDisable(1) || vkCall(4,1) || !vkEnable(1)) return 0;
     if(AT(U,INPUT_KEY+768)!=key || AT(U,INPUT_PTR+768)!=ptr) return 0;
     if(!vkUnload() || vkCall(4,1) || !vkLoad()) return 0;
