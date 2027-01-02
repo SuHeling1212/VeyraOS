@@ -12,6 +12,16 @@
 #define GPU_HOSTMEM_SIZE AT(U,GPU_CTRL+832)
 #define GPU_VERSION AT(W,GPU_CTRL+840)
 
+#include "pci.h"
+U virel_u64_1_amdCandidate(U ecam) {
+    if(ecam!=PCI_ECAM) return 0;
+    for(U addr=PCI_ECAM;addr<0x40000000UL;addr+=BLOCK)
+        WORD(TABLES+4096+8*(addr>>21))=addr|0x401UL|NX;
+    invalidate();
+    U p=pciFind(ecam,0x73ff1002U,0xff0000,0x030000);
+    if(!p) return 0;
+    return 1 | (pciInterruptCap(p,5)?2:0) | (pciInterruptCap(p,17)?4:0);
+}
 static U pciGpuTransport(U ecam) {
     if(ecam!=PCI_ECAM) return 0;
     // Low PCI MMIO/ECAM virtual mappings, EL1-only Device-nGnRE and XN.
@@ -19,13 +29,9 @@ static U pciGpuTransport(U ecam) {
     for(U addr=PCI_MMIO_START;addr<0x40000000UL;addr+=BLOCK)
         WORD(TABLES+4096+8*(addr>>21))=addr|0x401UL|NX;
     invalidate();
-    U pci=0;
-    for(U slot=0;slot<32;slot++) {
-        U p=ecam+(slot<<15);
-        W id=AT(W,p);
-        if(id==0x10501af4U) { pci=p;break; }
-    }
-    if(!pci) return 0;
+    U pci=pciFind(ecam,0x10501af4U,0,0);
+    // The current BAR allocator owns only the dedicated QEMU root bus.
+    if(!pci || pci>=ecam+0x100000) return 0;
     AT(H,pci+4)=0;
     U cursor=PCI_MMIO_START,bar[6]={0},sizes[6]={0};
     for(U i=0;i<6;i++) {
@@ -64,7 +70,7 @@ static U pciGpuTransport(U ecam) {
                 offset|=(U)AT(W,c+16)<<32;
                 length|=(U)AT(W,c+20)<<32;
             }
-            if(b<6 && bar[b] && offset<=sizes[b] && length<=sizes[b]-offset) {
+            if(b<6 && pciBarRange(bar[b],sizes[b],offset,length)) {
                 U at=bar[b]+offset;
                 if(kind==1 && length>=56) common=at;
                 if(kind==2 && AT(B,c+2)>=20 && length>=2) { notify=at; multiplier=AT(W,c+16); }

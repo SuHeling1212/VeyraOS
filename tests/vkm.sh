@@ -5,6 +5,10 @@ export VEYRA_VKM=1 VEYRA_DEVICES=1 VEYRA_DISKLESS=1
 mkdir -p build
 cc -Wall -Werror tests/vkm-format.c -o build/vkm-format
 build/vkm-format
+cc -Wall -Werror tests/pci.c -o build/pci
+build/pci
+cc -Wall -Werror tests/gpu-accounting.c -o build/gpu-accounting
+build/gpu-accounting
 sh build.sh
 sha256sum build/veyra.elf >build/kernel.sha
 sh modules/build.sh

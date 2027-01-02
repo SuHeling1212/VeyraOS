@@ -220,7 +220,12 @@ class Peripherals {
                 assert(tree.bind(reg.root(),devices,item.name(),item))
             }
         }
-        if not this.display.exists() and pcie!=0 and native.pciGPUInit(pcie)==1 {
+        amdFound=false
+        if pcie!=0 { amdFound=native.amdCandidate(pcie)!=0 }
+        if amdFound {
+            io.println("PCI AMD 1002:73ff detected, unbound")
+        }
+        if not amdFound and not this.display.exists() and pcie!=0 and native.pciGPUInit(pcie)==1 {
             this.display=new Display()
             reg.adopt(this.display)
             assert(tree.bind(reg.root(),devices,this.display.name(),this.display))
