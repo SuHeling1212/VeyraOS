@@ -1,4 +1,5 @@
 """Exercise the boot binding and one-incarnation grants on real EL0 tasks."""
+from fixture import control, packet, query as query_request
 import os, signal, subprocess as sp, tempfile
 from pathlib import Path
 
@@ -11,7 +12,7 @@ def expect(*lines):
         assert got == line.encode(), (got, line)
 
 def command(keys, *lines):
-    vm.stdin.write(b'\x1d' + keys.encode())
+    vm.stdin.write(control(keys))
     vm.stdin.flush()
     expect(*lines)
 

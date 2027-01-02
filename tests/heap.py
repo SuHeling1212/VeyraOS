@@ -1,4 +1,5 @@
 """Exercise automatic managed heap growth and limits."""
+from fixture import control, packet, query as query_request
 from pathlib import Path
 import os, signal, subprocess as sp, tempfile
 
@@ -20,7 +21,7 @@ with tempfile.TemporaryDirectory() as tmp:
             for line in vm.stdout:
                 if b'K15 recovery' in line: break
             def command(data,expected=None):
-                vm.stdin.write(b'\x1d'+data)
+                vm.stdin.write(control(data))
                 vm.stdin.flush()
                 if expected:
                     line=vm.stdout.readline().strip()

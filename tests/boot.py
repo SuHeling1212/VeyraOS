@@ -24,6 +24,11 @@ with subprocess.Popen(["./run.sh"],stdin=subprocess.PIPE,stdout=subprocess.PIPE)
         vm.stdin.write(b"\x1d:.system.memory\n")
         vm.stdin.flush()
         assert not select.select([vm.stdout],[],[],.4)[0], "unexpected control channel"
+        if os.environ.get("VEYRA_TEST_FIXTURE","0")!="1":
+            from fixture import control
+            vm.stdin.write(control("0"))
+            vm.stdin.flush()
+            assert not select.select([vm.stdout],[],[],.4)[0], "test fixture leaked into production"
         print("No privileged shell")
         signal.alarm(0)
     finally:

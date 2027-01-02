@@ -1,4 +1,5 @@
 """Native shared stacks, Virel workers, joins, fault and process cleanup."""
+from fixture import control, packet, query as query_request
 import os, signal, subprocess as sp, tempfile
 from pathlib import Path
 
@@ -6,7 +7,7 @@ def timeout(*_):
     raise TimeoutError('thread scheduling stalled')
 
 def run(slot,*lines):
-    vm.stdin.write(bytes([29,48+slot]))
+    vm.stdin.write(packet(1,bytes([slot])))
     vm.stdin.flush()
     for line in lines:
         got=vm.stdout.readline().strip()

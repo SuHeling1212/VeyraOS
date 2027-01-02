@@ -1,4 +1,5 @@
 """EL0 buffer, object identity, exclusive lease, input and exit cleanup."""
+from fixture import control, packet, query as query_request
 import os, signal, subprocess as sp, tempfile, json, socket
 from pathlib import Path
 
@@ -52,16 +53,16 @@ io.println("SDK passed")
         def tx(text):
             vm.stdin.write(text);vm.stdin.flush()
         def query(cmd):
-            tx(b'\x1d:'+cmd.encode()+b'\n')
+            tx(query_request(cmd))
             return read()
         try:
             signal.alarm(90)
             while b'K15 recovery' not in read(): pass
             assert query('.system.memory').startswith(b'Memory memory #')
             baseline=query('field nonKernelHeapPages')
-            tx(b'\x1d0')
+            tx(control(b'0'))
             first=int(read())
-            tx(b'\x1d1')
+            tx(control(b'1'))
             second=int(read())
             assert first!=second
             assert query(f'.processes.p{first}.surface').startswith(b'Surface surface #')
@@ -69,12 +70,11 @@ io.println("SDK passed")
             assert query('field height')==b'200'
             assert query('field active')==b'true'
             assert query(f'gui {first}')==b'1'
-            assert query('draw')==b'display leased'
             assert query('keyboard')==b'input leased'
-            tx(b'\x1di0x')
+            tx(control(b'i0x'))
             assert read()==b'queued'
             assert read()==b'presented by EL0'
-            tx(b'\x1di1x')
+            tx(control(b'i1x'))
             assert read()==b'queued'
             assert read()==b'second denied'
             assert read()==b'app exited'
@@ -96,7 +96,7 @@ io.println("SDK passed")
                     qmp('input-send-event',events=[
                         dict(type='key',data=dict(down=True,key=dict(type='qcode',data='a'))),
                         dict(type='rel',data=dict(axis='x',value=7))])
-            tx(b'\x1di0x')
+            tx(control(b'i0x'))
             assert read()==b'queued'
             key=int(read());mouse=int(read())
             if monitor:
@@ -104,12 +104,12 @@ io.println("SDK passed")
                 assert mouse==(2<<48)+7,mouse
             else: assert key==0 and mouse==0
             assert query('gui 0')==b'1'
-            tx(b'\x1di0x')
+            tx(control(b'i0x'))
             assert read()==b'queued'
             assert read()==b'surface reopened'
             assert read()==b'app exited'
             assert query(f'.processes.p{first}.surface')==b'object unavailable'
-            tx(b'\x1d2')
+            tx(control(b'2'))
             assert read()==b'SDK passed'
             assert read()==b'app exited'
             assert query('.system.memory').startswith(b'Memory memory #')

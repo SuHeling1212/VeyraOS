@@ -1,3 +1,4 @@
+from fixture import control, packet, query as query_request
 import os, signal, subprocess as sp, tempfile
 from pathlib import Path
 
@@ -14,13 +15,13 @@ def run(slot,expected,delete=False):
             signal.alarm(35)
             for line in vm.stdout:
                 if b'K15 recovery' in line: break
-            vm.stdin.write(bytes([29,48+slot]))
+            vm.stdin.write(packet(1,bytes([slot])))
             vm.stdin.flush()
             got=vm.stdout.readline().strip()
             assert got==expected,(got,expected)
             identity=int(vm.stdout.readline())
             assert vm.stdout.readline().decode().strip()=='你好𝄞'
-            vm.stdin.write(bytes([29,105,48+slot,68 if delete else 78]))
+            vm.stdin.write(packet(6,bytes([slot,68 if delete else 78])))
             vm.stdin.flush()
             for want in (b'queued',b'app exited'):
                 got=vm.stdout.readline().strip()

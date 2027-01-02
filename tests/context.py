@@ -1,4 +1,5 @@
 """Check preemption, SVC and clean context reuse with raw AArch64 state."""
+from fixture import control, packet, query as query_request
 from pathlib import Path
 import os, signal, subprocess as sp, tempfile
 
@@ -20,7 +21,7 @@ with tempfile.TemporaryDirectory() as tmp:
             for line in vm.stdout:
                 if b'K15 recovery' in line: break
             for i in range(5):
-                vm.stdin.write(b'\x1d0\x1di0\x01\x1d1\x1di1\x02\x1di0x\x1di1y')
+                vm.stdin.write(control('0')+control(b'i0\x01')+control('1')+control(b'i1\x02')+control('i0x')+control('i1y'))
                 vm.stdin.flush()
                 for want in [b'queued']*4+[b'app exited']*2:
                     got=vm.stdout.readline().strip()

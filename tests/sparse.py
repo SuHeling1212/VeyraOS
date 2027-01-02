@@ -1,4 +1,5 @@
 """Check first touch, shared faults, shrink, zero reuse and out-of-range faults."""
+from fixture import control, packet, query as query_request
 from pathlib import Path
 import os, signal, subprocess as sp, tempfile
 
@@ -19,7 +20,7 @@ with tempfile.TemporaryDirectory() as tmp:
             for line in vm.stdout:
                 if b'K15 recovery' in line: break
             for _ in range(12):
-                vm.stdin.write(b'\x1d0')
+                vm.stdin.write(control('0'))
                 vm.stdin.flush()
                 line=vm.stdout.readline().strip()
                 assert line==b'Kapp rejected',line

@@ -1,4 +1,5 @@
 """A completed background snapshot must not include later unsaved edits."""
+from fixture import control, packet, query as query_request
 import os, signal, struct, subprocess as sp, tempfile, zlib
 from pathlib import Path
 
@@ -13,13 +14,13 @@ def boot(expected,sync):
             for line in vm.stdout:
                 if b'K15 recovery' in line: break
             assert vm.stdout.readline().strip()==b'1'
-            vm.stdin.write(b'\x1d0')
+            vm.stdin.write(control('0'))
             vm.stdin.flush()
             for want in (expected,expected+2,2):
                 got=vm.stdout.readline().strip()
                 assert got==str(want).encode(),(got,want)
             if sync:
-                vm.stdin.write(b'\x1d!s')
+                vm.stdin.write(control('!s'))
                 vm.stdin.flush()
                 assert vm.stdout.readline().strip()==b'synced'
         finally:

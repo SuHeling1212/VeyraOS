@@ -1,4 +1,5 @@
 """Durable named application definitions, previous-bank recovery, fail closed."""
+from fixture import control, packet, query as query_request
 import os, signal, struct, subprocess as sp, tempfile, zlib
 from pathlib import Path
 
@@ -36,7 +37,7 @@ with tempfile.TemporaryDirectory() as tmp:
         signal.alarm(0)
         vm.terminate(); vm.wait(timeout=5)
     def command(vm,line):
-        vm.stdin.write(b'\x1d:'+line.encode()+b'\n')
+        vm.stdin.write(query_request(line))
         vm.stdin.flush()
         value=vm.stdout.readline().strip()
         print(line,value,flush=True)
@@ -84,7 +85,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert vm.stdout.readline().strip()==b'application catalog recovery'
         assert command(vm,f'install gamma 0 {installation}')==b'0'
         assert catalog_bytes()==saved
-        vm.stdin.write(b'\x1d0'); vm.stdin.flush()
+        vm.stdin.write(control('0')); vm.stdin.flush()
         assert vm.stdout.readline().strip()==b'42'
         assert vm.stdout.readline().strip()==b'app exited'
     finally: close(vm)

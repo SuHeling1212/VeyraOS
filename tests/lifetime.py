@@ -1,4 +1,5 @@
 """Kill QEMU before and after the last selection closes. Keep the same disk."""
+from fixture import control, packet, query as query_request
 import os, signal, subprocess as sp, tempfile
 from pathlib import Path
 
@@ -45,7 +46,7 @@ def boot(expected, action):
     with sp.Popen(["./run.sh"], env=dict(os.environ, VEYRA_DISK=str(disk)),
                   stdin=sp.PIPE, stdout=sp.PIPE) as vm:
         def send(keys):
-            vm.stdin.write(b'\x1d'+keys)
+            vm.stdin.write(control(keys))
             vm.stdin.flush()
         def expect(want):
             got=vm.stdout.readline().strip()

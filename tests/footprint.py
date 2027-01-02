@@ -1,4 +1,5 @@
 """Measure an EL0 process before and after touching a live array."""
+from fixture import control, packet, query as query_request
 import os, signal, subprocess as sp, tempfile
 from pathlib import Path
 
@@ -28,7 +29,7 @@ with tempfile.TemporaryDirectory() as folder:
             for line in vm.stdout:
                 if b'K15 recovery' in line: break
             for _ in range(3):
-                vm.stdin.write(b'\x1d0')
+                vm.stdin.write(control('0'))
                 vm.stdin.flush()
                 assert vm.stdout.readline().strip()==b'hello'
                 private,image,gc,grown=[int(vm.stdout.readline()) for i in range(4)]

@@ -1,3 +1,4 @@
+from fixture import control, packet, query as query_request
 import os, tempfile, subprocess as sp, signal, hashlib
 from pathlib import Path
 image=Path("build/veyra.elf")
@@ -23,7 +24,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 print(line.decode().strip(),flush=True)
                 if b'K15 recovery' in line: break
             for slot,expected in [(0,['42','app exited']),(1,['独立程序','app exited']),(2,['app rejected']),(9,['app rejected']),(3,['app rejected']),(0,['42','app exited'])]:
-                vm.stdin.write(bytes([29,48+slot]))
+                vm.stdin.write(packet(1,bytes([slot])))
                 vm.stdin.flush()
                 for want in expected:
                     got=vm.stdout.readline().decode().strip()

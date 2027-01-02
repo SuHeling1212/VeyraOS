@@ -61,7 +61,7 @@ fi
 if test "${VEYRA_TEST_ASYNC_DISPATCH:-0}" = 1; then
     mkdir -p build/check
     cp kernel/*.vir build/check/
-    sed -e '/^discardPaste=false/a overlapSeen=false' -e '/jobs.tick(registry,devices,console,screen,Persistent,byte<0)/a\    if not overlapSeen and native.overlapRefills()>0 { overlapSeen=true; io.println("async refill observed") }' kernel/main.vir >build/check/main.vir
+    sed -e '/^initialFocus=false/a overlapSeen=false' -e '/jobs.tick(registry,devices,console,screen,Persistent,byte<0)/a\    if not overlapSeen and native.overlapRefills()>0 { overlapSeen=true; io.println("async refill observed") }' kernel/main.vir >build/check/main.vir
     entry=build/check/main.vir
 fi
 if test "${VEYRA_TEST_SURFACE:-0}" = 1; then
@@ -114,8 +114,15 @@ if test -n "${VEYRA_CATALOG:-}"; then
     python3 tools/catalog.py "$entry"
     entry=build/check/main.vir
 fi
+if test "${VEYRA_TEST_FIXTURE:-0}" = 1; then
+    mkdir -p build/check
+    if test "$entry" = kernel/main.vir; then cp kernel/*.vir build/check/; fi
+    python3 tests/fixture.py "$entry"
+    entry=build/check/main.vir
+fi
 set -- --target arm64-virt-runtime "$entry" -o build/veyra.elf --native-object build/virt.o --native-object build/enter.o --native-object build/boot.o --mmu off --allow-hardware uart0 --opt-level "${OPT:-2}"
 if test "${VEYRA_TEST_PANIC:-0}" = 1; then set -- "$@" --native-object build/panic.o; fi
 if test "$el1_heap" = 1; then set -- "$@" --kernel-heap on; fi
 "${VIRELC:-../repo/virelc}" "$@"
 echo "$ram" >build/ram-mib
+printf "%s\n" "${VEYRA_TEST_FIXTURE:-0}" >build/test-fixture

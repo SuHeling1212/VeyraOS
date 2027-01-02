@@ -1,6 +1,10 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")"
+if [ -e build/test-fixture ] && [ "$(cat build/test-fixture)" = 1 ] && [ "${VEYRA_TEST_FIXTURE:-0}" != 1 ]; then
+    echo "Refusing to boot an integration-test image without explicit test mode" >&2
+    exit 2
+fi
 ram=$(cat build/ram-mib)
 disk=${VEYRA_DISK:-build/objects.raw}
 set --

@@ -1,4 +1,5 @@
 """Verify ordinary build uses elastic EL1 and explicit legacy mode still works."""
+from fixture import control, packet, query as query_request
 import os, signal, tempfile, subprocess as sp
 from pathlib import Path
 
@@ -19,7 +20,7 @@ with tempfile.TemporaryDirectory() as tmp:
                     for line in vm.stdout:
                         assert b'panic' not in line and b'trap' not in line,line
                         if b'K15 recovery' in line: break
-                    vm.stdin.write(b'\x1d:.system.memory\n\x1d:field kernelHeapPages\n\x1d:field kernelReserveFreePages\n')
+                    vm.stdin.write(query_request('.system.memory')+query_request('field kernelHeapPages')+query_request('field kernelReserveFreePages'))
                     vm.stdin.flush()
                     assert vm.stdout.readline().startswith(b'Memory memory #')
                     pages=int(vm.stdout.readline())

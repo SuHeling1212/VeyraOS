@@ -1,4 +1,5 @@
 """Bounded UART bursts and UTF-8 input across ring wrap."""
+from fixture import control, packet, query as query_request
 import os, signal, subprocess as sp, tempfile
 from pathlib import Path
 
@@ -46,7 +47,7 @@ with tempfile.TemporaryDirectory() as tmp:
             signal.alarm(40)
             for line in vm.stdout:
                 if b'K15 recovery' in line: break
-            send(b'\x1df0')
+            send(control('f0'))
             expect(b'attached')
             for _ in range(4):
                 send("编辑𝄞!".encode()*300)
@@ -55,7 +56,7 @@ with tempfile.TemporaryDirectory() as tmp:
             expect(b'input overflow: press Ctrl+]')
             send(b'\x1d')
             expect(b'detached')
-            send(b'\x1di0x')
+            send(control('i0x'))
             expect(b'queued')
             expect(b'app exited')
             print('13200 UTF-8 bytes, wrap, overflow and console recovery OK')

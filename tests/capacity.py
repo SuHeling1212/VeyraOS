@@ -1,4 +1,5 @@
 """Exercise high disk slots and indexed child ports beyond the digit ABI."""
+from fixture import control, packet, query as query_request
 import os, signal, subprocess as sp, tempfile
 from pathlib import Path
 
@@ -86,7 +87,7 @@ with tempfile.TemporaryDirectory() as tmp:
         sp.run(['python3','tools/install.py',disk,str(slot),app],check=True)
     def pool_usage(vm):
         def query(line):
-            vm.stdin.write(b'\x1d:'+line.encode()+b'\n')
+            vm.stdin.write(query_request(line))
             vm.stdin.flush()
             return vm.stdout.readline().strip()
         assert query('.system.memory').startswith(b'Memory memory #')

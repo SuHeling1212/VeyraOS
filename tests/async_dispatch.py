@@ -1,5 +1,6 @@
 """The production scheduler must actually refill a ready secondary while
 another secondary is still running, not just expose a native polling API."""
+from fixture import control, packet, query as query_request
 import os, signal, subprocess as sp, tempfile
 from pathlib import Path
 
@@ -32,7 +33,7 @@ if CPU.invoke(6)==0 {
                 for line in vm.stdout:
                     assert b'panic' not in line and b'trap' not in line,line
                     if b'K15 recovery' in line: break
-                vm.stdin.write(b'\x1d0')
+                vm.stdin.write(control('0'))
                 vm.stdin.flush()
                 observed=False
                 finished=False
@@ -44,7 +45,7 @@ if CPU.invoke(6)==0 {
                     if actual==b'asymmetric workers completed': finished=True
                     if actual==b'app exited': break
                 assert observed and finished,(observed,finished)
-                vm.stdin.write(b'\x1d:.system.memory\n\x1d:field nonKernelHeapPages\n')
+                vm.stdin.write(query_request('.system.memory')+query_request('field nonKernelHeapPages'))
                 vm.stdin.flush()
                 assert vm.stdout.readline().startswith(b'Memory memory #')
                 assert int(vm.stdout.readline())==0

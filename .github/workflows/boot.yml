@@ -30,6 +30,9 @@ jobs:
       - if: matrix.opt == 2 && matrix.heap == 1
         run: python3 tests/named_lifecycle.py
       - run: VIRELC=compiler/virelc OPT=${{ matrix.opt }} VEYRA_TEST_ARENA=1 ./build.sh && python3 tests/boot.py
+      # The fixture is compiled only into integration-test images. Normal boot
+      # and the independent inspector above must not contain the test driver.
+      - run: echo "VEYRA_TEST_FIXTURE=1" >> "$GITHUB_ENV"
       - run: VIRELC=compiler/virelc OPT=${{ matrix.opt }} bash -c "./build.sh && python3 tests/network.py && python3 tests/udp.py && python3 tests/board.py && python3 tests/panic.py && python3 tests/recovery.py && python3 tests/load.py && python3 tests/graph.py && python3 tests/async.py && python3 tests/records.py && python3 tests/lifetime.py && python3 tests/multi.py && python3 tests/rescue.py && python3 tests/init.py && python3 tests/interface.py && python3 tests/catalog.py && python3 tests/paste.py && python3 tests/focus.py && python3 tests/instances.py && python3 tests/channel.py && python3 tests/events.py && python3 tests/heap.py && python3 tests/sparse.py && python3 tests/regions.py && python3 tests/context.py && python3 tests/powercut.py && python3 tests/power.py && python3 tests/threads.py && python3 tests/process.py"
       - run: VIRELC=compiler/virelc VEYRA_CPUS=4 bash -c "python3 tests/udp.py && python3 tests/records.py && python3 tests/lifetime.py && python3 tests/multi.py && python3 tests/init.py && python3 tests/interface.py && python3 tests/catalog.py && python3 tests/paste.py && python3 tests/focus.py && python3 tests/instances.py && python3 tests/channel.py && python3 tests/events.py && python3 tests/heap.py && python3 tests/sparse.py && python3 tests/regions.py && python3 tests/context.py && python3 tests/power.py && python3 tests/threads.py && python3 tests/process.py"
       - if: matrix.opt == 2

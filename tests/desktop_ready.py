@@ -1,5 +1,6 @@
 """Boot an ordinary native EL0 GUI manager, launch named app instances,
 compose their surfaces and route input. This is a substrate probe, not a desktop."""
+from fixture import control, packet, query as query_request
 import os, signal, subprocess as sp, tempfile, socket, json
 from pathlib import Path
 
@@ -7,24 +8,23 @@ def timeout(*_):raise TimeoutError("desktop substrate stalled")
 signal.signal(signal.SIGALRM,timeout)
 with tempfile.TemporaryDirectory() as tmp:
     root=Path(tmp);disk=root/'disk.raw';src=root/'app.vir';app=root/'app.bin'
-    for lib in ('applications','graphics','terminal'):
+    for lib in ('applications','graphics','objects'):
         (root/(lib+'.vir')).write_text(Path('sdk/'+lib+'.vir').read_text())
     monitor=os.environ.get('VEYRA_BOOT_SERIAL_ONLY')!='1'
     manager="""
 import "graphics.vir"
 import "applications.vir"
-import "terminal.vir"
+import "objects.vir"
 desktop=new graphics.Surface(320,200)
 assert(desktop.focused())
 desktop.fill(1122867)
-term=new terminal.Session()
-assert(term.execute("0.1+0.2==0.3").text=="true\\n")
+assert(0.1+0.2==0.3)
 kid=applications.next(0)
 assert(kid>0 and applications.name(kid)=="viewer")
 assert(applications.next(kid)==0)
 assert(applications.name(kid+2)=="" and applications.launch(kid+2)==0)
-assert(term.execute("object("+string(kid)+").name()").status==2)
-assert(term.execute("object("+string(kid-1)+").name()").status==2)
+assert(objects.field(kid,1)=="")
+assert(objects.field(kid-1,1)=="")
 p1=applications.launch(kid)
 p2=applications.launch(kid)
 assert(p1>0 and p2>0 and p1!=p2)
@@ -55,20 +55,20 @@ if applications.status(p1)==1 { assert(applications.stop(p1)) }
 if applications.status(p2)==1 { assert(applications.stop(p2)) }
 while applications.nextProcess(0)!=0 { CPU.invoke(1001) }
 assert(desktop.nextClient(0)==0)
-assert(desktop.close() and term.close())
+assert(desktop.close())
 io.println("desktop substrate shutdown")
 """.replace('ROUTE','packet=desktop.keyboard();assert(packet==281603825729537)' if monitor else '')
     viewer="""
 import "graphics.vir"
-import "terminal.vir"
+import "objects.vir"
 s=new graphics.Surface(20,10)
 s.fill(11259375)
-term=new terminal.Session()
-assert(term.execute("func twice(n) { return n*2 }; twice(21)").text=="42\\n")
+func twice(n) { return n*2 }
+assert(twice(21)==42)
 assert(s.manager()>0 and s.share(s.manager()))
 assert(not s.present())
 while s.routedKeyboard()==0 { CPU.invoke(1001) }
-assert(s.close() and term.close())
+assert(s.close())
 """
     def install(slot,code):
         src.write_text(code)
@@ -81,7 +81,7 @@ assert(s.close() and term.close())
     def boot(vm):
         while b'K15 recovery' not in read(vm): pass
     def query(vm,cmd):
-        vm.stdin.write(b'\x1d:'+cmd.encode()+b'\n');vm.stdin.flush();return read(vm)
+        vm.stdin.write(query_request(cmd));vm.stdin.flush();return read(vm)
     # Set up the durable catalog only once. The next boot must mount it
     # and configure the designated GUI program without manual grants.
     with sp.Popen(['./run.sh'],env=env,stdin=sp.PIPE,stdout=sp.PIPE) as vm:
@@ -97,7 +97,7 @@ assert(s.close() and term.close())
         if monitor:env['VEYRA_QMP']=sock
         with sp.Popen(['./run.sh'],env=env,stdin=sp.PIPE,stdout=sp.PIPE) as vm:
             def tx(data):
-                vm.stdin.write(b'\x1d'+data);vm.stdin.flush()
+                vm.stdin.write(control(data));vm.stdin.flush()
             try:
                 signal.alarm(120);boot(vm)
                 assert read(vm)==b'init started'
@@ -126,7 +126,7 @@ assert(s.close() and term.close())
                 assert read(vm)==b'app exited'
                 assert query(vm,'.system.memory').startswith(b'Memory memory #')
                 assert query(vm,'field nonKernelHeapPages')==b'0'
-                print('pinned auto-start, named grants, two native GUI instances, compositor, terminal, route, termination and zero page leak OK')
+                print('pinned auto-start, named grants, two native GUI instances, compositor, native language, route, termination and zero page leak OK')
             finally:signal.alarm(0);vm.terminate()
     finally:
         sp.run(['./build.sh'],check=True)

@@ -1,0 +1,169 @@
+// Integration-test driver. This file is never part of a production build.
+// It accepts a bounded, structured binary packet from the QEMU test runner,
+// not commands, Virel source, terminal sessions, or a general object method API.
+// Each opcode performs the same real kernel operation used in the test.
+testState=0
+testOp=0
+testLength=0
+testPayload=array.fill(0,0)
+testSelection=registry.id(root)
+testCompletion=null(Completion)
+testDiscard=false
+while true {
+    if foreground.exists() and foreground.closing {
+        foreground.focus(false)
+        foreground.clearKeys()
+        foreground=null(Process)
+    }
+    fixtureByte=devices.read(console,root)
+    if fixtureByte>=0 {
+        if foreground.exists() {
+            for (fixtureBurst=0;fixtureBurst<32;fixtureBurst++) {
+                if fixtureByte==29 or not foreground.key(fixtureByte) {
+                    foreground.focus(false)
+                    foreground.clearKeys()
+                    foreground=null(Process)
+                    if fixtureByte==29 { io.println("detached") }
+                    else { testDiscard=true; io.println("input overflow: press Ctrl+]") }
+                    break
+                }
+                if fixtureBurst==31 { break }
+                fixtureByte=devices.read(console,root)
+                if fixtureByte<0 { break }
+            }
+        } else if testDiscard {
+            if fixtureByte==29 { testDiscard=false; io.println("detached") }
+        } else if testState==0 {
+            if fixtureByte==29 { testState=1 }
+        } else if testState==1 {
+            if fixtureByte==165 { testState=2 } else { testState=0 }
+        } else if testState==2 {
+            testOp=fixtureByte; testState=3
+        } else if testState==3 {
+            testLength=fixtureByte; testState=4
+        } else if testState==4 {
+            testLength+=256*fixtureByte
+            testPayload=array.fill(0,0)
+            if testLength>1024 { testState=0; io.println("invalid test packet") }
+            else { testState=5 }
+        } else if testState==5 {
+            testPayload=array.append(testPayload,fixtureByte)
+        }
+        if testState==5 and #testPayload==testLength {
+            testState=0
+            try {
+                if testOp>=1 and testOp<=16 {
+                    if #testPayload<1 { throw "invalid test packet" }
+                    fixtureSlot=testPayload[0]
+                    fixtureJob=jobs.find(fixtureSlot)
+                    if testOp==1 {
+                        if not storageReady or not jobs.start(fixtureSlot,registry,screen) { io.println("app rejected") }
+                    } else if testOp==3 {
+                        if not fixtureJob.exists() and storageReady {
+                            if jobs.start(fixtureSlot,registry,screen) { fixtureJob=jobs.find(fixtureSlot) }
+                        }
+                        if fixtureJob.exists() and not fixtureJob.closing and not fixtureJob.output.exists() {
+                            foreground=fixtureJob; fixtureJob.focus(true); io.println("attached")
+                        } else { io.println("no job") }
+                    } else if not fixtureJob.exists() { io.println("no job") }
+                    else if testOp==2 { io.println(jobs.status(fixtureJob)) }
+                    else if testOp==4 or testOp==5 {
+                        if #testPayload!=2 { throw "invalid test packet" }
+                        fixtureLevel=0
+                        if testOp==4 { fixtureLevel=2 }
+                        if jobs.authorize(registry,fixtureJob,testPayload[1],fixtureLevel) { io.println("updated") }
+                        else { io.println("app rejected") }
+                    } else if testOp==6 {
+                        if #testPayload!=2 { throw "invalid test packet" }
+                        if fixtureJob.enqueue(testPayload[1]) { io.println("queued") } else { io.println("queue full") }
+                    } else if testOp==7 or testOp==8 {
+                        if #testPayload!=2 { throw "invalid test packet" }
+                        fixtureTargetJob=jobs.find(testPayload[1])
+                        if fixtureTargetJob.exists() and fixtureJob!=fixtureTargetJob {
+                            if testOp==7 { fixtureJob.destination=fixtureTargetJob }
+                            else { fixtureJob.revokePages(); fixtureJob.peer=fixtureTargetJob }
+                            io.println("connected")
+                        } else { io.println("no job") }
+                    } else if testOp==9 { fixtureJob.revokePages(); io.println("unmapped") }
+                    else if testOp==10 {
+                        if #testPayload!=3 { throw "invalid test packet" }
+                        if netNode.exists() {
+                            fixturePermission=testPayload[1]; fixtureAccess=testPayload[2]
+                            if fixtureAccess==0 { fixtureJob.closeEndpoint() }
+                            assert(registry.policy(udpNode).set(root,fixtureJob,fixtureAccess))
+                            assert(registry.policy(netNode).set(root,fixtureJob,fixturePermission))
+                            io.println("updated")
+                        } else { io.println("no network") }
+                    } else if testOp==11 {
+                        if #testPayload!=2 { throw "invalid test packet" }
+                        if clockNode.exists() {
+                            assert(registry.policy(clockNode).set(root,fixtureJob,testPayload[1]))
+                            io.println("updated")
+                        } else { io.println("no clock") }
+                    } else if testOp==12 { fixtureJob.destination=null(Process); io.println("disconnected") }
+                    else if testOp==13 { fixtureJob.paused=true; io.println("paused") }
+                    else if testOp==14 {
+                        if fixtureJob.closing { io.println("terminating") }
+                        else { fixtureJob.paused=false; io.println("resumed") }
+                    } else if testOp==15 {
+                        if jobs.finish(fixtureJob,registry,Persistent,3) { io.println("killed") }
+                        else { io.println("terminating") }
+                    } else if testOp==16 {
+                        if testPayload[1]==1 { fixtureJob.quantum=125000; io.println("high") }
+                        else { fixtureJob.quantum=62500; io.println("normal") }
+                    }
+                } else if testOp==17 {
+                    if #testPayload!=1 { throw "invalid test packet" }
+                    powerControl(testPayload[0],Persistent,storageReady)
+                } else if testOp==18 {
+                    fixtureStart=registry.resolve(root,testSelection,1)
+                    fixtureTarget=tree.relative(root,fixtureStart,strictText(testPayload))
+                    fixtureInfo=registry.metadata(root,registry.id(fixtureTarget))
+                    if not fixtureInfo.exists() { throw "object unavailable" }
+                    testSelection=fixtureInfo.oid
+                    io.println(fixtureInfo.kind+" "+fixtureInfo.label+" #"+string(fixtureInfo.oid)+" rev "+string(fixtureInfo.revision))
+                } else if testOp==19 {
+                    fixtureTarget=registry.resolve(root,testSelection,1)
+                    if not fixtureTarget.exists() { throw "selection denied" }
+                    io.println(readField(fixtureTarget,strictText(testPayload)))
+                } else if testOp==21 {
+                    fixtureTarget=registry.resolve(root,testSelection,1)
+                    if not fixtureTarget.exists() { throw "selection denied" }
+                    fixtureArgs=string.split(strictText(testPayload),":")
+                    fixtureOffset=fieldInteger(fixtureArgs[0]); fixtureCount=fieldInteger(fixtureArgs[1])
+                    if fixtureCount<0 or fixtureCount>256 { throw "byte count must be 0..256" }
+                    fixtureRaw=fixtureTarget.readOctets(fixtureOffset,fixtureCount)
+                    fixtureDigits=string.encode("0123456789abcdef")
+                    fixtureEncoded=array.fill(2*#fixtureRaw,0)
+                    for (fixtureI=0;fixtureI<#fixtureRaw;fixtureI++) {
+                        fixtureEncoded[2*fixtureI]=fixtureDigits[math.floor(fixtureRaw[fixtureI]/16)]
+                        fixtureEncoded[2*fixtureI+1]=fixtureDigits[fixtureRaw[fixtureI]%16]
+                    }
+                    io.println(string.decode(fixtureEncoded))
+                } else if testOp==22 {
+                    fixtureArgs=string.split(strictText(testPayload),":")
+                    io.println(jobs.installName(root,fixtureArgs[0],fieldInteger(fixtureArgs[1]),fieldInteger(fixtureArgs[2])))
+                } else if testOp==23 {
+                    if not storageReady or (testCompletion.exists() and testCompletion.status==0) { throw "launch unavailable" }
+                    fixtureApp=tree.lookup(root,".applications."+strictText(testPayload))
+                    fixtureJ=jobs.execute(root,registry.id(fixtureApp),screen)
+                    if not fixtureJ.exists() { throw "launch failed" }
+                    testCompletion=fixtureJ.completion
+                    io.println(registry.id(fixtureJ))
+                } else if testOp==24 {
+                    if testCompletion.exists() { io.println(testCompletion.status) } else { io.println(0) }
+                } else if testOp==25 {
+                    io.println(jobs.grantGraphics(root,fieldInteger(strictText(testPayload))))
+                } else if testOp==27 {
+                    if jobs.graphicsActive() { throw "input leased" }
+                    io.println(peripherals.event(registry,root,strictText(testPayload)))
+                } else if testOp==28 {
+                    fixtureArgs=string.split(strictText(testPayload),":")
+                    io.println(jobs.authorizeNamed(root,fieldInteger(fixtureArgs[0]),fixtureArgs[1],fixtureArgs[2]=="1"))
+                } else { io.println("app rejected") }
+            } catch fixtureFault { io.println(fixtureFault) }
+        }
+    }
+    jobs.foreground=foreground
+    jobs.tick(registry,devices,console,screen,Persistent,fixtureByte<0)
+}

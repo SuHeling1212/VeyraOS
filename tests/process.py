@@ -1,4 +1,5 @@
 """An executable object grant is local to one live process."""
+from fixture import control, packet, query as query_request
 import os, signal, subprocess as sp, tempfile
 from pathlib import Path
 
@@ -6,7 +7,7 @@ def timeout(*_):
     raise TimeoutError('process test stalled')
 
 def command(keys,*lines):
-    vm.stdin.write(b'\x1d'+keys.encode())
+    vm.stdin.write(control(keys))
     vm.stdin.flush()
     for line in lines:
         got=vm.stdout.readline().strip()

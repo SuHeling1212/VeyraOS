@@ -1,4 +1,5 @@
 """Repeat creation under competing non-yielding work. Times include host + QEMU."""
+from fixture import control, packet, query as query_request
 import os, random, signal, statistics, subprocess as sp, tempfile, time
 from pathlib import Path
 
@@ -6,7 +7,7 @@ def timeout(*_):
     raise TimeoutError("no progress for 30 seconds")
 
 def command(keys,*expected):
-    vm.stdin.write(b'\x1d'+keys.encode())
+    vm.stdin.write(control(keys))
     vm.stdin.flush()
     for want in expected:
         got=vm.stdout.readline().strip()
@@ -46,7 +47,7 @@ io.println(Shared.load(512*n))''')]:
                 value=rng.randrange(256)
                 start=time.monotonic_ns()
                 command(slot)
-                vm.stdin.write(b'\x1di'+slot.encode()+bytes([value]))
+                vm.stdin.write(control(b'i'+slot.encode()+bytes([value])))
                 vm.stdin.flush()
                 for want in [b'queued',str(value+1).encode(),b'app exited']:
                     got=vm.stdout.readline().strip()

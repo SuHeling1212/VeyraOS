@@ -1,4 +1,5 @@
 """Test runtime discovery, read permissions and bounded FDT parsing."""
+from fixture import control, packet, query as query_request
 import os,signal,struct,subprocess as sp,tempfile,time
 from pathlib import Path
 
@@ -6,7 +7,7 @@ def timeout(*_):
     raise TimeoutError("device test stalled")
 
 def command(keys,*expected):
-    vm.stdin.write(b'\x1d'+keys.encode())
+    vm.stdin.write(control(keys))
     vm.stdin.flush()
     for want in expected:
         got=vm.stdout.readline().strip()
@@ -43,9 +44,9 @@ assert(CPU.invoke(9)==0)""")
             try:
                 signal.alarm(30)
                 for line in vm.stdout:
-                    if b'K15 recovery' in line or b'recovery console' in line: break
+                    if b'K15 recovery' in line or b'storage unavailable' in line: break
                 if mode in ('invalid','no disk'):
-                    assert b'recovery console' in line,line
+                    assert b'storage unavailable' in line,line
                     command('0',b'app rejected')
                 else:
                     assert b'K15 recovery' in line,line

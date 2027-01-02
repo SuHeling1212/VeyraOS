@@ -1,4 +1,5 @@
 """Verify all three terminal regions over PL011 under load, then cold restart."""
+from fixture import control, packet, query as query_request
 from pathlib import Path
 import os, signal, subprocess as sp, tempfile
 
@@ -34,13 +35,13 @@ assert(CPU.invoke(26)==1)
                 signal.alarm(45)
                 for line in vm.stdout:
                     if b'K15 recovery' in line: break
-                exchange(b'\x1d2\x1d0',b'probe')
-                exchange(b'\x1de01',b'updated')
-                exchange(b'\x1df0',b'attached')
+                exchange(control('2')+control('0'),b'probe')
+                exchange(control(b'e01'),b'updated')
+                exchange(control(b'f0'),b'attached')
                 exchange(b'',b'restored' if attempt else b'created')
                 exchange(b'',b'input')
                 exchange(b'A','\x1b[1;1H你好𝄞\x1b[1;58H工程.文本.笔记\x1b[17;1Hreplyapp exited'.encode())
-                exchange(b'\x1dk2',b'killed')
+                exchange(control(b'k2'),b'killed')
             finally:
                 signal.alarm(0)
                 vm.terminate()
@@ -62,7 +63,7 @@ assert(CPU.invoke(26)==1)
             for line in vm.stdout:
                 if b'K15 recovery' in line: break
             def command(line):
-                vm.stdin.write(b'\x1d:'+line.encode()+b'\n')
+                vm.stdin.write(query_request(line))
                 vm.stdin.flush()
                 reply=vm.stdout.readline().strip()
                 print(line,reply,flush=True)
@@ -70,8 +71,7 @@ assert(CPU.invoke(26)==1)
             assert int(command(f'install demo 3 {installation}'))>0
             assert command('.classes.rootType').startswith(b'Class . #')
             assert command('field base')==b''
-            assert command('.classes.Terminal').startswith(b'Class Terminal #')
-            assert command('field base')==b'.'
+            assert command('.classes.Terminal')==b'object unavailable'
             assert command('.classes.Process').startswith(b'Class Process #')
             assert command('field base')==b'Execution'
             assert command('.applications.demo').startswith(b'Application demo #')

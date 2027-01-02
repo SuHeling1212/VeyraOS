@@ -1,4 +1,5 @@
 """Reboot inside one VM with an uncommitted counter and a waiting process."""
+from fixture import control, packet, query as query_request
 import os, signal, subprocess as sp, tempfile
 from pathlib import Path
 
@@ -6,7 +7,7 @@ def timeout(*_):
     raise TimeoutError("power transition stalled")
 
 def command(keys,want):
-    vm.stdin.write(b'\x1d'+keys)
+    vm.stdin.write(control(keys))
     vm.stdin.flush()
     got=vm.stdout.readline().strip()
     assert got==want,(got,want)

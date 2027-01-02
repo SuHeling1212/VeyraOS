@@ -1,4 +1,5 @@
 """Real UART, bounded and indefinite waits, nonblocking drains and bulk frames."""
+from fixture import control, packet, query as query_request
 import os, signal, subprocess as sp, tempfile
 from pathlib import Path
 
@@ -57,12 +58,12 @@ with tempfile.TemporaryDirectory() as tmp:
             signal.alarm(40)
             for line in vm.stdout:
                 if b'K15 recovery' in line: break
-            send(b'\x1d0')
+            send(control('0'))
             expect(b'waiting')
-            send(b'\x1di0\xff')
+            send(control(b'i0\xff'))
             expect(b'queued')
             expect(b'keys')
-            send(b'\x1df0')
+            send(control('f0'))
             expect(b'attached')
             send(b'\x00A')
             expect(b'A'*4094+b'Bend')

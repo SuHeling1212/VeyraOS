@@ -1,4 +1,5 @@
 """Recovery must not initialize over a damaged disk."""
+from fixture import control
 import os, signal, struct, subprocess as sp, tempfile, zlib
 from pathlib import Path
 
@@ -15,10 +16,9 @@ def rescue(image, reason):
             for line in vm.stdout:
                 if line.strip()==reason: break
                 assert b'K15' not in line, line
-            assert vm.stdout.readline().strip()==b'recovery console'
-            vm.stdin.write(b'OK\n\x1d0')
+            assert vm.stdout.readline().strip()==b'storage unavailable'
+            vm.stdin.write(control('0'))
             vm.stdin.flush()
-            assert vm.stdout.readline().strip()==b'OK'
             assert vm.stdout.readline().strip()==b'app rejected'
         finally:
             vm.terminate()

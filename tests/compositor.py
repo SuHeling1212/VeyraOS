@@ -1,4 +1,5 @@
 """Real independent EL0 apps: explicit opt-in, crop/blit, input routing."""
+from fixture import control, packet, query as query_request
 from pathlib import Path
 import os, signal, subprocess as sp, tempfile, socket, json
 
@@ -79,7 +80,7 @@ io.println("outsider denied")
         def read():
             line=vm.stdout.readline().strip();print(line,flush=True);return line
         def tx(keys):
-            vm.stdin.write(b'\x1d'+keys);vm.stdin.flush()
+            vm.stdin.write(control(keys));vm.stdin.flush()
         def query(cmd):
             tx(b':'+cmd.encode()+b'\n');return read()
         def signal_app(slot,*expect):

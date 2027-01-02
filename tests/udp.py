@@ -1,4 +1,5 @@
 """A local socket pair is the entire network. No external routes."""
+from fixture import control, packet, query as query_request
 from pathlib import Path
 import os,signal,socket,struct,subprocess as sp,tempfile
 
@@ -6,7 +7,7 @@ def timeout(*_):
     raise TimeoutError('network stalled')
 
 def command(keys,*expected):
-    vm.stdin.write(b'\x1d'+keys.encode())
+    vm.stdin.write(control(keys))
     vm.stdin.flush()
     for want in expected:
         got=vm.stdout.readline().strip()

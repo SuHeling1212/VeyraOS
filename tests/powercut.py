@@ -1,4 +1,5 @@
 """Stop QEMU before either process exits, then reopen the same image."""
+from fixture import control, packet, query as query_request
 import os, signal, subprocess as sp, tempfile
 from pathlib import Path
 
@@ -6,7 +7,7 @@ def timeout(*_):
     raise TimeoutError("active checkpoint timed out")
 
 def command(keys, *lines):
-    vm.stdin.write(b'\x1d'+keys.encode())
+    vm.stdin.write(control(keys))
     vm.stdin.flush()
     for want in lines:
         got=vm.stdout.readline().strip()
