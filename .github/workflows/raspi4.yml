@@ -1,0 +1,54 @@
+name: Raspberry Pi ARM64
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  early:
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    env:
+      VIRELC: compiler/virelc
+    steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git python3 gcc openjdk-21-jdk-headless gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu qemu-system-arm device-tree-compiler
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: SuHeling1212/Virel
+          ref: c04be9f0cf0bee17d8dc4e591d66d6b78d58374f
+          path: compiler
+      - name: Fetch fixed official firmware device trees for tests (not bundled)
+        run: |
+          mkdir -p build/raspi-dtb
+          revision=5ae53961ff9a22870b45df22d8461469aedc939f
+          for name in bcm2711-rpi-4-b bcm2712-rpi-5-b; do
+            curl -fsSL "https://raw.githubusercontent.com/raspberrypi/firmware/$revision/boot/$name.dtb" -o "build/raspi-dtb/$name.dtb"
+          done
+          printf '%s\n' '9ea79d7e61afc31a9a7c4c33c6fc8d80442399c1e575860843263775e82c30d6  build/raspi-dtb/bcm2711-rpi-4-b.dtb' '5dc2627ac581eb9f82366bc28011e1e70a7da41a63a10ecca908ab2719766945  build/raspi-dtb/bcm2712-rpi-5-b.dtb' | sha256sum -c
+      - run: |
+          cc -std=c11 -Wall -Wextra -Werror -O2 -fsanitize=undefined tests/v3d-fdt.c -o build/v3d-fdt
+          build/v3d-fdt build/raspi-dtb/bcm2711-rpi-4-b.dtb 0
+          build/v3d-fdt build/raspi-dtb/bcm2712-rpi-5-b.dtb 0
+          cp build/raspi-dtb/bcm2711-rpi-4-b.dtb build/raspi-dtb/enabled4.dtb
+          cp build/raspi-dtb/bcm2712-rpi-5-b.dtb build/raspi-dtb/enabled5.dtb
+          fdtput -t s build/raspi-dtb/enabled4.dtb /v3dbus/v3d@7ec04000 status okay
+          fdtput -t s build/raspi-dtb/enabled5.dtb /axi/gpu@1002000000 status okay
+          build/v3d-fdt build/raspi-dtb/enabled4.dtb 1
+          build/v3d-fdt build/raspi-dtb/enabled5.dtb 1
+          cp build/raspi-dtb/enabled4.dtb build/raspi-dtb/bad-ranges.dtb
+          fdtput -d build/raspi-dtb/bad-ranges.dtb /v3dbus ranges
+          build/v3d-fdt build/raspi-dtb/bad-ranges.dtb reject
+          cp build/raspi-dtb/enabled5.dtb build/raspi-dtb/bad-regs.dtb
+          fdtput -t s build/raspi-dtb/bad-regs.dtb /axi/gpu@1002000000 reg-names hub hub sms
+          build/v3d-fdt build/raspi-dtb/bad-regs.dtb reject
+          cp build/raspi-dtb/enabled4.dtb build/raspi-dtb/absent.dtb
+          fdtput -r build/raspi-dtb/absent.dtb /v3dbus/v3d@7ec04000
+          build/v3d-fdt build/raspi-dtb/absent.dtb absent
+          cp build/raspi-dtb/bcm2711-rpi-4-b.dtb build/raspi-dtb/arena-reserved.dtb
+          fdtput -c build/raspi-dtb/arena-reserved.dtb /reserved-memory/verification@20000000
+          fdtput -t x build/raspi-dtb/arena-reserved.dtb /reserved-memory/verification@20000000 reg 0 20000000 1000
+      - run: |
+          OPT=0 python3 tests/raspi4.py build/raspi-dtb/bcm2711-rpi-4-b.dtb
+          OPT=2 python3 tests/raspi4.py build/raspi-dtb/enabled4.dtb 1
+          OPT=3 python3 tests/raspi4.py build/raspi-dtb/bcm2711-rpi-4-b.dtb
+          python3 tests/raspi4.py build/raspi-dtb/arena-reserved.dtb reject-arena
+      - run: python3 tests/kernel-manifest.py

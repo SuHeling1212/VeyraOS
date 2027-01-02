@@ -1,0 +1,46 @@
+// Early BCM2711 platform target, not the production scheduler entry.
+// Use the same registry and ACL implementation as VeyraOS on QEMU virt.
+import "objects.vir"
+// Descriptor only; a candidate is deliberately neither a persistent
+// device nor an execution capability until power/IRQ/DMA are available.
+class PiGpuCandidate extends . {
+    private generation=0
+    private firmwareEnabled=false
+    init(version,enabled) {
+        super("v3dCandidate")
+        this.generation=version
+        this.firmwareEnabled=enabled
+    }
+    public func archivedFields() {
+        state="0"
+        if this.firmwareEnabled { state="1" }
+        return ["generation","number",string(this.generation),"firmwareEnabled","boolean",state]
+    }
+    public func persistentActor() { return false }
+}
+assert(native.earlyInit()==1)
+assert(native.piInfo(0)==4)
+assert(native.piInfo(1)>0 and native.piInfo(1)<=1048576)
+io.println("VeyraOS BCM2711 EL1 early boot")
+registry=new Registry()
+root=registry.root()
+tree=new ObjectTree(registry)
+hardware=registry.create("devices")
+assert(tree.bind(root,root,"devices",hardware))
+assert(tree.lookup(root,".")==root and tree.lookup(root,".devices")==hardware)
+untrusted=registry.create("untrusted")
+assert(not tree.lookup(untrusted,".devices").exists())
+io.println("VeyraOS Registry and ACL verified")
+if native.piInfo(2)==1 {
+    candidate=registry.adopt(new PiGpuCandidate(native.piInfo(3),native.piInfo(4)==1))
+    assert(tree.bind(root,hardware,"v3dCandidate",candidate))
+    assert(tree.lookup(root,".devices.v3dCandidate")==candidate)
+    assert(not tree.lookup(untrusted,".devices.v3dCandidate").exists())
+    assert(not candidate.persistentActor())
+    assert(native.piInfo(3)==42)
+    io.println("V3D candidate generation "+string(native.piInfo(3)))
+    io.println("V3D hub "+string(native.piInfo(5)))
+    io.println("V3D core "+string(native.piInfo(7)))
+    io.println("V3D firmware enabled "+string(native.piInfo(4)))
+} else { io.println("V3D not described by firmware") }
+io.println("VeyraOS Pi4 early bringup complete; no GPU execution")

@@ -24,3 +24,7 @@ VEYRA_DEVICES=1 VEYRA_DISPLAY=gtk ./run.sh
 ![QEMU 真实帧，根对象及滚动后选中的类集合](docs/inspector.png)
 
 显示使用 CPU 和 VirtIO-GPU 2D。可通过 Vulkan Venus SDK 在已授权的用户态应用执行离屏渲染；当前验证使用宿主 Mesa Lavapipe 软件 Vulkan，尚未验证物理 GPU 加速与窗口交换链。
+
+## Raspberry Pi 实验平台
+
+独立的 Pi 4 ARM64 早期启动与 Pi 4/5 V3D 固件资源发现，见 [树莓派移植状态](docs/raspi-gpu.zh-CN.md)。不代表完整真机内核或原生 Vulkan 已完成。
