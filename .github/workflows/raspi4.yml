@@ -9,7 +9,7 @@ jobs:
     env:
       VIRELC: compiler/virelc
     steps:
-      - run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git python3 gcc openjdk-21-jdk-headless gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu qemu-system-arm device-tree-compiler
+      - run: apt-get update && apt-get install -y --no-install-recommends ca-certificates curl git python3 gcc libc6-dev openjdk-21-jdk-headless gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu qemu-system-arm device-tree-compiler
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:

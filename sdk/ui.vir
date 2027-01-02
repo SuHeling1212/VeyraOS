@@ -2,7 +2,9 @@ import "graphics.vir"
 namespace ui {
 class Font {
     private font=[15629733422,15170933124,33558693422,32247317566,2247698626,32247857695,15621636622,8866891839,15621113390,15067498030,18842895918,32801506878,16660316687,32801080894,33840644639,17734517279,16695017999,18842895921,15170932878,13491046471,18879369809,33840185872,18842572657,18842507057,15621211694,17734518334,14585218606,18879563326,32247333391,4433514655,15621211697,4648912433,11464787505,18834663985,4433521201,33831389247,6643777536,1015808,33285996544,4299228718,0]
-    public func draw(canvas,x,y,text,color) {
+    public func draw(canvas,x,y,text,color) { this.drawScaled(canvas,x,y,text,1,color) }
+    public func drawScaled(canvas,x,y,text,zoom,color) {
+        if zoom<1 or math.floor(zoom)!=zoom or x<0 or y<0 { throw "invalid text geometry" }
         for (i=0;i<#text;i++) {
             code=string.codePointAt(text,i)
             index=39
@@ -16,11 +18,14 @@ class Font {
             mask=this.font[index]
             for (row=0;row<7;row++) {
                 for (col=4;col>=0;col--) {
-                    if mask%2==1 and x+col<canvas.width() and y+row<canvas.height() { canvas.pixel(x+col,y+row,color) }
+                    if mask%2==1 and x+col*zoom<canvas.width() and y+row*zoom<canvas.height() {
+                        if zoom==1 { canvas.pixel(x+col,y+row,color) }
+                        else { canvas.rect(x+col*zoom,y+row*zoom,zoom,zoom,color) }
+                    }
                     mask=math.floor(mask/2)
                 }
             }
-            x+=6
+            x+=6*zoom
             if x>=canvas.width() { break }
         }
     }

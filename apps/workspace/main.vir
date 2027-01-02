@@ -1,0 +1,126 @@
+// A native, unprivileged VeyraOS application. The object tree is live data.
+import "graphics.vir"
+import "objects.vir"
+
+import "ui.vir"
+func label(canvas,font,x,y,text,zoom,color) { font.drawScaled(canvas,x,y,text,zoom,color) }
+func shorten(text,limit) {
+    if #text>limit { return string.slice(text,0,limit-3)+"..." }
+    return text
+}
+func value(text) { if text=="" { return "UNAVAILABLE" };return text }
+canvas=graphics.fullScreen()
+assert(canvas.width()==1920 and canvas.height()==1080)
+assert(canvas.focused())
+font=new ui.Font()
+background=graphics.rgb(13,18,25)
+panel=graphics.rgb(22,30,40)
+line=graphics.rgb(38,51,64)
+muted=graphics.rgb(145,164,178)
+white=graphics.rgb(238,243,246)
+accent=graphics.rgb(65,218,183)
+selectedColor=graphics.rgb(37,62,70)
+path=[1]
+crumbs=["."]
+ids=[1]
+labels=["."]
+selected=0;offset=0
+refresh=true;dirty=true
+pointerX=1890;pointerY=1040
+while true {
+    if refresh {
+        parent=path[#path-1]
+        ids=[parent];labels=[crumbs[#crumbs-1]]
+        for (i=0;true;i++) {
+            edge=objects.child(parent,i)
+            if edge=="" { break }
+            parts=string.split(edge,".")
+            ids=array.append(ids,number(parts[0]))
+            labels=array.append(labels,parts[1])
+        }
+        selected=0;offset=0;refresh=false;dirty=true
+    }
+    if dirty {
+        if selected<0 { selected=0 }
+        if selected>=#ids { selected=#ids-1 }
+        if selected<offset { offset=selected }
+        if selected>=offset+12 { offset=selected-11 }
+        canvas.fill(background)
+        canvas.rect(0,0,1920,108,line)
+        canvas.rect(0,108,1920,3,accent)
+        canvas.rect(38,35,12,38,accent)
+        label(canvas,font,72,37,"VEYRA",5,white)
+        label(canvas,font,300,47,"OBJECT WORKSPACE",3,muted)
+        label(canvas,font,1595,38,"EL0 - NATIVE VIREL",2,accent)
+        label(canvas,font,1595,64,"1920 X 1080",2,muted)
+        canvas.rect(36,142,690,854,panel)
+        canvas.rect(750,142,1134,854,panel)
+        label(canvas,font,64,170,"OBJECTS",3,white)
+        label(canvas,font,64,211,"CURRENT - "+shorten(crumbs[#crumbs-1],33),2,muted)
+        label(canvas,font,560,211,string(#ids-1)+" CHILDREN",2,muted)
+        canvas.rect(64,247,634,2,line)
+        for (r=0;r<12 and r+offset<#ids;r++) {
+            i=r+offset;y=272+55*r
+            if i==selected {canvas.rect(52,y-9,658,47,selectedColor);canvas.rect(52,y-9,5,47,accent)}
+            canvas.rect(72,y+2,14,14,accent)
+            label(canvas,font,105,y,shorten(labels[i],26),3,white)
+            label(canvas,font,598,y+4,string(ids[i]),2,muted)
+        }
+        id=ids[selected]
+        name=value(objects.field(id,1))
+        kind=value(objects.field(id,0))
+        label(canvas,font,784,170,"OBJECT DETAILS",3,white)
+        canvas.rect(784,214,1066,2,line)
+        canvas.rect(784,249,13,64,accent)
+        label(canvas,font,820,254,shorten(name,30),5,white)
+        label(canvas,font,820,308,shorten(kind,60),3,accent)
+        fields=["TYPE","NAME","REVISION","ACCESS","PERSISTENT"]
+        label(canvas,font,784,397,"IDENTITY",2,muted)
+        label(canvas,font,784,429,"OID "+string(id),3,white)
+        canvas.rect(784,480,1066,2,line)
+        for (i=0;i<5;i++) {
+            y=516+82*i
+            label(canvas,font,784,y,fields[i],2,muted)
+            label(canvas,font,1100,y-3,shorten(value(objects.field(id,i)),41),3,white)
+            canvas.rect(784,y+48,1066,1,line)
+        }
+        canvas.rect(0,1020,1920,60,line)
+        label(canvas,font,42,1040,"UP DOWN SELECT    ENTER OPEN    BACKSPACE PARENT    F5 REFRESH    ESC EXIT",2,white)
+        label(canvas,font,1660,1040,"OBJECT VIEW",2,accent)
+        canvas.rect(pointerX,pointerY,3,16,white)
+        canvas.rect(pointerX,pointerY,12,3,white)
+        assert(canvas.present())
+        dirty=false
+    }
+    key=canvas.keyboard();mouse=canvas.mouse()
+    open=false;back=false
+    if graphics.eventType(key)==1 and graphics.eventValue(key)>0 {
+        code=graphics.eventCode(key)
+        if code==1 { break }
+        if code==103 { selected-- }
+        if code==108 { selected++ }
+        if code==28 { open=true }
+        if code==14 { back=true }
+        if code==63 { refresh=true }
+        dirty=true
+    }
+    if graphics.eventType(mouse)==2 {
+        axis=graphics.eventCode(mouse);delta=graphics.eventValue(mouse)
+        if axis==0 { pointerX+=delta }
+        if axis==1 { pointerY+=delta }
+        if axis==8 { selected-=delta }
+        if pointerX<0 { pointerX=0 };if pointerX>1907 { pointerX=1907 }
+        if pointerY<0 { pointerY=0 };if pointerY>1063 { pointerY=1063 }
+        dirty=true
+    }
+    if graphics.eventType(mouse)==1 and graphics.eventCode(mouse)==272 and graphics.eventValue(mouse)==1 and pointerX>=52 and pointerX<710 and pointerY>=263 and pointerY<923 {
+        hit=offset+math.floor((pointerY-263)/55)
+        if hit<#ids {open=hit==selected;selected=hit;dirty=true}
+    }
+    if open and selected>0 and selected<#ids {
+        path=array.append(path,ids[selected]);crumbs=array.append(crumbs,labels[selected]);refresh=true
+    }
+    if back and #path>1 {path=array.remove(path,#path-1);crumbs=array.remove(crumbs,#crumbs-1);refresh=true}
+    CPU.invoke(1001)
+}
+assert(canvas.close())
