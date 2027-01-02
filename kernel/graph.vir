@@ -85,6 +85,8 @@ class Graph {
     private epoch=new Epoch()
     private written=0
     private pending=null(WriteTicket)
+    private frozen=false
+    func acceptingWrites() { return not this.frozen }
     func poll() {
         if not this.pending.exists() { return false }
         result=native.graphPoll()
@@ -93,18 +95,22 @@ class Graph {
             this.generation++
             this.written=this.pending.version
         }
+        if result==3 and native.graphUncertain()==1 { this.frozen=true }
         this.pending.status=result
         this.pending=null(WriteTicket)
         return false
     }
     func submit() {
+        if this.frozen { throw "graph durability uncertain; remount required" }
         if this.poll() { return null(WriteTicket) }
+        if this.frozen { throw "graph durability uncertain; remount required" }
         ticket=new WriteTicket()
         this.snapshot(ticket)
         return ticket
     }
     func sync() {
         while this.poll() {}
+        if this.frozen { throw "graph durability uncertain; remount required" }
         if this.epoch.version!=this.written { this.checkpoint() }
     }
     func entry(name) {
@@ -228,6 +234,7 @@ class Graph {
     }
     func has(name) { return map.contains(this.roots,name) }
     func publish(name,obj) {
+        if this.frozen { throw "graph durability uncertain; remount required" }
         this.validatePath(name)
         if obj==this.registry.root() { throw "cannot publish system root" }
         if dataType(obj.type()) and obj.identity()==0 and obj.name()=="" {
@@ -244,31 +251,70 @@ class Graph {
         return obj
     }
     func unlink(name) {
+        if this.frozen { return false }
         if not this.has(name) or not this.unmountPath(name) { return false }
         this.roots=map.remove(this.roots,name)
         this.epoch.touch()
         return true
     }
     func removeRecord(path,target) {
-        if not dataType(target.type()) or this.entry(path)!=target { return false }
-        // Settle prior async I/O before changing visibility. No other
-        // syscall may observe the staged deletion on the EL1 dispatcher.
+        if this.frozen or not target.exists() or not dataType(target.type()) or this.entry(path)!=target { return false }
+        // Settle prior async I/O before changing visibility. Build all maps
+        // and the combined ownership/prefix retirement transaction in advance.
         while this.poll() {}
+        if this.frozen { return false }
+        admin=this.registry.root()
         previous=this.roots
+        previousPrefixes=this.prefixes
+        previousFolders=this.folders
+        previousVacancies=this.vacancies
         version=this.epoch.version
-        transaction=this.registry.prepareRetire(this.registry.root(),target)
-        if not transaction.exists() { return false }
+        nextRoots=previous
+        nextPrefixes=previousPrefixes
+        nextFolders=previousFolders
+        nextVacancies=previousVacancies
+        victims=this.registry.ownershipClosure(admin,[target])
+        if #victims==0 { return false }
+        initial=array.empty(.)
+        initial=array.append(initial,target)
+        transaction=null(Retirement)
         try {
             for name in previous {
-                if array.contains(transaction.victims,this.objects[previous[name]-1]) {
-                    this.roots=map.remove(this.roots,name)
+                if array.contains(victims,this.objects[previous[name]-1]) {
+                    nextRoots=map.remove(nextRoots,name)
                 }
             }
+            // Prefix folders are materialized path entries, not data owners.
+            // Reclaim every empty prefix (including aliases) in the same
+            // rollback transaction; shared or nonempty prefixes remain.
+            for prefix in previousPrefixes {
+                used=false
+                for name in nextRoots {
+                    if string.indexOf(name,prefix+".")==0 { used=true; break }
+                }
+                if not used {
+                    vacant=previousPrefixes[prefix]
+                    folder=previousFolders[vacant]
+                    if folder.exists() { initial=array.append(initial,folder) }
+                    nextPrefixes=map.remove(nextPrefixes,prefix)
+                    nextFolders[vacant]=null(.)
+                    nextVacancies=array.append(nextVacancies,vacant)
+                }
+            }
+            transaction=this.registry.prepareRetireAll(admin,initial)
+            if not transaction.exists() { return false }
+            this.roots=nextRoots
+            this.prefixes=nextPrefixes
+            this.folders=nextFolders
+            this.vacancies=nextVacancies
             this.epoch.touch()
             this.checkpoint()
         } catch failure {
             this.roots=previous
-            transaction.rollback(this.registry)
+            this.prefixes=previousPrefixes
+            this.folders=previousFolders
+            this.vacancies=previousVacancies
+            if transaction.exists() { transaction.rollback(this.registry) }
             this.epoch.version=version
             return false
         }
@@ -277,6 +323,7 @@ class Graph {
     }
     func checkpoint() {
         while this.poll() {}
+        if this.frozen { throw "graph durability uncertain; remount required" }
         this.snapshot(null(WriteTicket))
     }
     private func snapshot(ticket) {
@@ -366,7 +413,9 @@ class Graph {
             this.pending=ticket
             return
         }
-        if native.graphIO(1,next%2)!=1 { throw "graph write failed" }
+        result=native.graphIO(1,next%2)
+        if result==2 { this.frozen=true; throw "graph durability uncertain; remount required" }
+        if result!=1 { throw "graph write failed" }
         assert(native.rememberGraph()==1)
         this.generation=next
         this.written=this.epoch.version

@@ -43,6 +43,7 @@ U virel_u64_1_diskInit(U dev) {
 #define FIRST MEM(U,120)
 #define CURSOR MEM(U,128)
 #define PHASE MEM(U,136)
+#define UNCERTAIN MEM(U,168)
 static U submit(U op,U bank,U offset) {
     U dev=MEM(U,0);
     if(!dev || bank>=REG(256)/8 || (op>1 && op!=4)) return 0;
@@ -86,12 +87,12 @@ U virel_u64_0_graphPoll(void) {
     if(STATE!=1) return STATE;
     U result=completion();
     if(result==1) return 1;
-    if(result==3) { STATE=3; return 3; }
+    if(result==3) { if(PHASE>=2) UNCERTAIN=1; STATE=3; return 3; }
     if(PHASE==3) {
         U end=MEM(W,FROZEN+8);
         for(U i=0;i<end;i++) MEM(B,PREVIOUS+i)=MEM(B,FROZEN+i);
         STATE=2;
-    } else if(!nextWrite()) STATE=3;
+    } else if(!nextWrite()) { if(PHASE>=2) UNCERTAIN=1; STATE=3; }
     return STATE;
 }
 U virel_u64_1_graphSubmit(U bank) {
@@ -99,12 +100,14 @@ U virel_u64_1_graphSubmit(U bank) {
     if(STATE==1 || bank>1 || end<16 || end>CAP) return 0;
     // Capture an immutable image. DATA may subsequently hold another disk read.
     for(U i=0;i<((end+4095)&~4095UL);i+=8) MEM(U,FROZEN+i)=MEM(U,DATA+i);
+    UNCERTAIN=0;
     FIRST=64+32*bank;
     PHASE=0;
     CURSOR=4096;
     STATE=nextWrite()?1:3;
     return STATE==1;
 }
+U virel_u64_0_graphUncertain(void) { return UNCERTAIN; }
 static U block(U op,U bank,U offset) {
     // Legacy synchronous callers serialize behind a background transaction.
     while(STATE==1) virel_u64_0_graphPoll();
@@ -165,8 +168,23 @@ U virel_u64_2_graphIO(U write,U bank) {
     for(U i=4096;i<end;i+=4096)
         if(!block(write,first+i/4096,i)) return 0;
     if(!write) return 1;
-    return transfer(4,0) && transfer(1,first) && transfer(4,0);
+    if(!transfer(4,0)) return 0;
+#ifdef TEST_GRAPH_DELETE
+    if(MEM(U,160)==1) { MEM(U,160)=0; return 0; }
+#endif
+    // From the header write onward, a failed device completion is ambiguous.
+    if(!transfer(1,first)) return 2;
+#ifdef TEST_GRAPH_DELETE
+    if(MEM(U,160)==2) { MEM(U,160)=0; return 2; }
+#endif
+    return transfer(4,0)?1:2;
 }
+#ifdef TEST_GRAPH_DELETE
+U virel_u64_1_graphFaultOnce(U stage) {
+    if(stage<1||stage>2) return 0;
+    MEM(U,160)=stage;return 1;
+}
+#endif
 // Reserved blocks 4..63: redundant application-definition catalog, separate
 // from Store (0..1), root descriptors (2..3), graph (64..127) and code slots.
 #define CATALOG_BLOCKS 30UL
@@ -186,7 +204,9 @@ U virel_u64_2_catalogIO(U write,U bank) {
     if(end<16||end>CATALOG_CAP||!virel_u64_0_diskCheck()) return 0;
     for(U i=4096;i<end;i+=4096) if(!block(1,first+i/4096,i)) return 0;
     // Publish on disk only after every payload block is durable.
-    return transfer(4,0)&&transfer(1,first)&&transfer(4,0);
+    if(!transfer(4,0)) return 0;
+    if(!transfer(1,first)) return 2;
+    return transfer(4,0)?1:2;
 }
 U virel_u64_0_graphCRC(void) { return MEM(W,DATA+12); }
 U virel_u64_2_diskIO(U op,U bank) {
@@ -206,8 +226,64 @@ static U appHeader(U index,U installation) {
     if(!length||length>BLOCK||length%4||!actual||(installation&&actual!=installation)) return 0;
     return length;
 }
+// A new application may be uploaded only into a vacant, already provisioned
+// slot. The header remains zero until all bytes have been written and flushed.
+U virel_u64_2_appUploadReady(U index,U length) {
+    U dev=MEM(U,0);
+    if(!dev||index>65535||!length||length>BLOCK||length%4) return 0;
+    U first=128+513*index,blocks=(length+4095)/4096;
+    if(first+1+blocks>REG(256)/8 || !transfer(0,first)) return 0;
+    for(U i=0;i<4096;i++) if(MEM(B,DATA+i)) return 0;
+    return 1;
+}
+U virel_u64_4_appUploadWrite(U context,U index,U offset,U count) {
+    if(index>65535||offset>=BLOCK||count==0||count>511||count>BLOCK-offset) return 0;
+    // Validate all application bytes before using the disk scratch.
+    for(U i=0;i<count;i++) if(virel_u64_2_messageRead(context,i+1)>255) return 0;
+    U first=129+513*index;
+    for(U done=0;done<count;) {
+        U at=offset+done,within=at%4096,n=4096-within;
+        if(n>count-done) n=count-done;
+        if(!transfer(0,first+at/4096)) return 0;
+        for(U j=0;j<n;j++) MEM(B,DATA+within+j)=virel_u64_2_messageRead(context,1+done+j);
+        if(!transfer(1,first+at/4096)) return 0;
+        done+=n;
+    }
+    return 1;
+}
+U virel_u64_3_appUploadCommit(U index,U length,U installation) {
+    if(!installation||!virel_u64_2_appUploadReady(index,length)) return 0;
+    U first=128+513*index;
+    W crc=~0u;
+    for(U offset=0;offset<length;offset+=4096) {
+        if(!transfer(0,first+1+offset/4096)) return 0;
+        for(U j=0;j<4096 && offset+j<length;j++) {
+            crc^=MEM(B,DATA+j);
+            for(int k=0;k<8;k++) crc=(crc>>1)^((0u-(crc&1))&0xedb88320u);
+        }
+    }
+    if(!transfer(4,0)) return 0;
+    for(U j=0;j<4096;j+=8) MEM(U,DATA+j)=0;
+    MEM(W,DATA)=0x31415056; MEM(W,DATA+4)=length; MEM(W,DATA+8)=~crc;
+    MEM(U,DATA+16)=installation;
+    return transfer(1,first) && transfer(4,0);
+}
 // Read immutable installation bytes in one disk-block window. Never expose
 // the native scratch address; the kernel binary object's ACL controls reads.
+U virel_u64_2_appImageValid(U index,U installation) {
+    U length=appHeader(index,installation);
+    if(!length) return 0;
+    W expected=MEM(W,DATA+8),crc=~0u;
+    U first=129+513*index;
+    for(U offset=0;offset<length;offset+=4096) {
+        if(!transfer(0,first+offset/4096)) return 0;
+        for(U j=0;j<4096 && offset+j<length;j++) {
+            crc^=MEM(B,DATA+j);
+            for(int k=0;k<8;k++) crc=(crc>>1)^((0u-(crc&1))&0xedb88320u);
+        }
+    }
+    return (~crc)==expected;
+}
 U virel_u64_2_appImageSize(U index,U installation) { return appHeader(index,installation); }
 #define IMAGE_READ_OFFSET MEM(U,144)
 #define IMAGE_READ_COUNT MEM(U,152)

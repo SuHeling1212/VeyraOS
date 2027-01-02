@@ -552,16 +552,32 @@ class Registry {
         transaction.commit()
         return true
     }
-    func prepareRetire(actor,obj) {
-        oid=this.id(obj)
-        if oid<=1 or not this.resolve(actor,oid,3).exists() { return null(Retirement) }
-        // EL1 serializes registry changes. Prepare the complete ownership
-        // closure and undo log before touching any ACL or identity.
+    func ownershipClosure(actor,initial) {
         victims=array.empty(.)
-        victims=array.append(victims,obj)
-        nodes=array.empty(.)
+        for obj in initial {
+            oid=this.id(obj)
+            if oid<=1 or not this.resolve(actor,oid,3).exists() { return array.empty(.) }
+            if not array.contains(victims,obj) { victims=array.append(victims,obj) }
+        }
         for (cursor=0;cursor<#victims;cursor++) {
             current=victims[cursor]
+            for target in current.related() {
+                if this.policy(target).holder()==current and not array.contains(victims,target) {
+                    victims=array.append(victims,target)
+                }
+            }
+        }
+        return victims
+    }
+    func prepareRetire(actor,obj) {
+        return this.prepareRetireAll(actor,[obj])
+    }
+    func prepareRetireAll(actor,initial) {
+        victims=this.ownershipClosure(actor,initial)
+        if #victims==0 { return null(Retirement) }
+        // Prepare the full undo log before modifying the registry.
+        nodes=array.empty(.)
+        for current in victims {
             policy=this.policy(current)
             if not array.contains(nodes,current) { nodes=array.append(nodes,current) }
             if not array.contains(nodes,policy.holder()) { nodes=array.append(nodes,policy.holder()) }
@@ -570,7 +586,6 @@ class Registry {
             }
             for target in current.related() {
                 if not array.contains(nodes,target) { nodes=array.append(nodes,target) }
-                if this.policy(target).holder()==current { victims=array.append(victims,target) }
             }
         }
         dead={}

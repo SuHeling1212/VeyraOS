@@ -285,6 +285,7 @@ assert(tree.relative(root,hardware,"serial")==screen)
 foreground=null(Process)
 initialFocus=false
 initialInspector=false
+initialCatalogAdmin=false
 initialGraphics=false
 initialNamedGrants=""
 initialSlot=-1
@@ -314,6 +315,7 @@ if initialSlot>=0 {
                 }
             }
         }
+        if initialCatalogAdmin { assert(jobs.authorizeCatalog(root,initialJob,true)) }
         if initialGraphics and jobs.grantGraphics(root,registry.id(initialJob))!=1 { io.println("init graphics unavailable") }
         if initialFocus {
             foreground=initialJob

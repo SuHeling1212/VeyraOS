@@ -22,6 +22,8 @@ class ApplicationCatalog {
     private entries=array.empty(CatalogItem)
     private names={}
     private generation=0
+    private frozen=false
+    func healthy() { return not this.frozen }
     init() {
         blank=true
         for bank in [0,1] {
@@ -70,7 +72,14 @@ class ApplicationCatalog {
         for (i=0;i<#nextEntries;i++) { nextNames[nextEntries[i].label]=i }
         return this.commit(nextEntries,nextNames)
     }
+    func replace(label,slot,installation) {
+        if not map.contains(this.names,label) or slot<0 or slot>65535 or math.floor(slot)!=slot or installation<=0 or installation>18446744073709551615 or math.floor(installation)!=installation { return false }
+        prepared=this.entries
+        prepared[this.names[label]]=new CatalogItem(label,slot,installation)
+        return this.commit(prepared,this.names)
+    }
     private func commit(nextEntries,nextNames) {
+        if this.frozen { return false }
         output=new Stream()
         output.limit=122880
         output.put("VeyraCatalog1")
@@ -81,7 +90,10 @@ class ApplicationCatalog {
             output.put(string(item.installation))
         }
         next=this.generation+1
-        if native.diskSeal(next,output.pos)!=1 or native.catalogIO(1,next%2)!=1 { throw "catalog commit failed" }
+        if native.diskSeal(next,output.pos)!=1 { throw "catalog commit failed" }
+        result=native.catalogIO(1,next%2)
+        if result==2 { this.frozen=true;throw "catalog durability uncertain; remount required" }
+        if result!=1 { throw "catalog commit failed" }
         // The durable header is committed. Only prepared references and
         // small scalar state are assigned from here on.
         this.entries=nextEntries

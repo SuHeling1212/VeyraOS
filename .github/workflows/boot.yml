@@ -28,7 +28,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y qemu-system-arm gcc-aarch64-linux-gnu
       - run: python3 tests/inspector.py
       - if: matrix.opt == 2 && matrix.heap == 1
-        run: python3 tests/named_lifecycle.py
+        run: python3 tests/named_lifecycle.py && python3 tests/catalog_runtime.py && python3 tests/graph_delete.py
       - run: VIRELC=compiler/virelc OPT=${{ matrix.opt }} VEYRA_TEST_ARENA=1 ./build.sh && python3 tests/boot.py
       # The fixture is compiled only into integration-test images. Normal boot
       # and the independent inspector above must not contain the test driver.

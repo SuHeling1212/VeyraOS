@@ -1,0 +1,52 @@
+// Stage 1: real data writes, deliberately fail before publishing header.
+if not Persistent.has("DeleteProof.Marker") {
+    assert(CASE_STAGE==1)
+    createdBundle=new Value("bundle","Object")
+    createdPart=new Value("part","Object")
+    Persistent.publish("DeleteProof.Marker",new String("independent"))
+    Persistent.publish("Bundle",createdBundle)
+    Persistent.publish("Parts.Deep.Part",createdPart)
+    Persistent.publish("Alias.Deep.Part",createdPart)
+    assert(registry.policy(createdPart).transfer(root,createdBundle))
+    Persistent.sync()
+}
+if CASE_STAGE==1 or CASE_STAGE==2 {
+    bundle=Persistent.entry("Bundle")
+    part=Persistent.entry("Parts.Deep.Part")
+    assert(bundle.exists() and part.exists())
+    assert(registry.policy(part).holder()==bundle)
+    assert(Persistent.entry("Alias.Deep.Part")==part)
+    assert(native.graphFaultOnce(CASE_STAGE)==1)
+    assert(not Persistent.removeRecord("Bundle",bundle))
+    assert(bundle.exists() and part.exists())
+    assert(Persistent.entry("Bundle")==bundle and Persistent.entry("Alias.Deep.Part")==part)
+    assert(tree.lookup(root,"Persistent.Parts.Deep.Part")==part)
+    assert(registry.policy(part).holder()==bundle)
+    if CASE_STAGE==1 { assert(Persistent.acceptingWrites()) }
+    else {
+        assert(not Persistent.acceptingWrites())
+        assert(not Persistent.removeRecord("Bundle",bundle))
+    }
+    io.println("delete failure untouched in memory")
+} else if CASE_STAGE==3 {
+    // A forced stop following pre-header failure must preserve the graph.
+    bundle=Persistent.entry("Bundle"); part=Persistent.entry("Parts.Deep.Part")
+    assert(bundle.exists() and part.exists() and Persistent.entry("Alias.Deep.Part")==part)
+    assert(registry.policy(part).holder()==bundle)
+    io.println("old snapshot recovered")
+} else {
+    // Final flush failure is ambiguous: mount either whole transaction.
+    // Verify all aliases agree, then complete a deletion if still present.
+    bundle=Persistent.entry("Bundle")
+    if bundle.exists() {
+        part=Persistent.entry("Parts.Deep.Part")
+        assert(part.exists() and Persistent.entry("Alias.Deep.Part")==part)
+        assert(registry.policy(part).holder()==bundle)
+        assert(Persistent.removeRecord("Bundle",bundle))
+    } else {
+        assert(not Persistent.has("Parts.Deep.Part") and not Persistent.has("Alias.Deep.Part"))
+    }
+    assert(not tree.lookup(root,"Persistent.Parts").exists() and not tree.lookup(root,"Persistent.Alias").exists())
+    assert(Persistent.entry("DeleteProof.Marker").text()=="independent")
+    io.println("consistent deleted graph")
+}

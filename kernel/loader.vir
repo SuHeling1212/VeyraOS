@@ -455,6 +455,12 @@ class Jobs {
     private executables=array.empty(Application)
     private namedApps=array.empty(Application)
     private appIndex={}
+    private uploadOwner=null(Process)
+    private uploadSlot=0
+    private uploadLength=0
+    private uploadOffset=0
+    private uploadInstallation=0
+    private uploadLabel=""
     private apps=null(.)
     private catalog=null(ApplicationCatalog)
     private registry=null(Registry)
@@ -674,6 +680,126 @@ class Jobs {
         if admin!=this.registry.root() or not this.catalog.exists() { return 0 }
         return this.registerNamed(admin,label,index,installation,true)
     }
+    // The application directory is an explicitly delegated management
+    // capability. It grants no general root privilege or executable read access.
+    private func catalogAllowed(actor) {
+        return actor.exists() and this.catalog.exists() and this.catalog.healthy() and this.registry.policy(this.apps).allows(actor,2)
+    }
+    func authorizeCatalog(admin,actor,enabled) {
+        if admin!=this.registry.root() or not actor.exists() { return false }
+        level=0
+        if enabled { level=2 }
+        return this.registry.policy(this.apps).set(admin,actor,level)
+    }
+    func replaceName(admin,label,index,installation) {
+        if admin!=this.registry.root() or not this.catalog.exists() or native.appImageValid(index,installation)==0 { return 0 }
+        for (i=0;i<#this.namedApps;i++) {
+            app=this.namedApps[i]
+            if app.name()!=label { continue }
+            oid=this.registry.id(app)
+            for job in this.active { if job.applicationId==oid { return 0 } }
+            original=this.namedApps
+            nextApps=array.remove(original,i)
+            parent=new RetireSnapshot(this.apps,this.registry.policy(this.apps))
+            transaction=null(Retirement)
+            nextId=0
+            try {
+                transaction=this.registry.prepareRetire(admin,app)
+                if not transaction.exists() { return 0 }
+                this.apps.revised()
+                this.namedApps=nextApps
+                nextId=this.registerNamed(admin,label,index,installation,false)
+                if nextId==0 or not this.catalog.replace(label,index,installation) { throw "catalog replace failed" }
+            } catch failure {
+                if transaction.exists() { transaction.rollback(this.registry) }
+                parent.restore()
+                this.namedApps=original
+                return 0
+            }
+            transaction.commit()
+            // A changed image gets a fresh definition identity; execute and
+            // code-read capabilities are never inherited from old code.
+            return nextId
+        }
+        return 0
+    }
+    private func releaseUpload() {
+        this.uploadOwner=null(Process)
+        this.uploadLength=0
+        this.uploadOffset=0
+        this.uploadLabel=""
+    }
+    private func uploadOp(t,op) {
+        job=t.job
+        if t.context!=job.context or not job.messageReady() or job.closing or not this.catalogAllowed(job) { return 0 }
+        if op==295 {
+            if this.uploadOwner.exists() { return 0 }
+            request=messageText(job.context,511)
+            args=string.split(request,":")
+            if #args<4 { return 0 }
+            slot=fieldInteger(args[0]); length=fieldInteger(args[1]); installation=fieldInteger(args[2])
+            label=string.slice(request,#args[0]+#args[1]+#args[2]+3,#request)
+            if not validApplicationLabel(label) or slot<0 or slot>65535 or length<=0 or length>2097152 or length%4!=0 or installation<=0 or installation>18446744073709551615 { return 0 }
+            for app in this.namedApps {
+                if app.name()==label or app.code().slot==slot { return 0 }
+            }
+            for activeJob in this.active { if activeJob.slot==slot { return 0 } }
+            if native.appUploadReady(slot,length)!=1 { return 0 }
+            this.uploadSlot=slot
+            this.uploadLength=length
+            this.uploadInstallation=installation
+            this.uploadLabel=label
+            this.uploadOffset=0
+            this.uploadOwner=job
+            return 1
+        }
+        if job!=this.uploadOwner { return 0 }
+        if op==298 { this.releaseUpload();return 1 }
+        if op==296 {
+            count=native.messageRead(job.context,0)
+            if count<1 or count>511 or count>this.uploadLength-this.uploadOffset { return 0 }
+            if native.appUploadWrite(job.context,this.uploadSlot,this.uploadOffset,count)!=1 {
+                this.releaseUpload();return 0
+            }
+            this.uploadOffset+=count
+            return 1
+        }
+        if op==297 {
+            if this.uploadOffset!=this.uploadLength { return 0 }
+            slot=this.uploadSlot; length=this.uploadLength; expected=this.uploadInstallation; label=this.uploadLabel
+            this.releaseUpload()
+            if native.appUploadCommit(slot,length,expected)!=1 { return 0 }
+            // If catalog commit fails, a complete unregistered Binary remains,
+            // eligible for an explicit safe register request.
+            return this.installName(this.registry.root(),label,slot,expected)
+        }
+        return 0
+    }
+    private func catalogOp(t,op,screen) {
+        job=t.job
+        if t.context!=job.context or not job.messageReady() or job.closing or not this.catalogAllowed(job) { return 0 }
+        request=messageText(job.context,511)
+        admin=this.registry.root()
+        if op==291 {
+            if this.uninstallName(admin,request) { return 1 };return 0
+        }
+        if op==294 {
+            for app in this.namedApps { if app.name()==request { return this.registry.id(app) } }
+            return 0
+        }
+        args=string.split(request,":")
+        if #args<3 { return 0 }
+        first=fieldInteger(args[0]); second=fieldInteger(args[1])
+        label=string.slice(request,#args[0]+#args[1]+2,#request)
+        if op==293 {
+            if second!=0 and second!=1 { return 0 }
+            return this.authorizeNamed(admin,first,label,second==1)
+        }
+        if not validApplicationLabel(label) or first<0 or first>65535 or second<=0 or second>18446744073709551615 or native.appImageValid(first,second)==0 { return 0 }
+        if op==290 { return this.installName(admin,label,first,second) }
+        if op==292 { return this.replaceName(admin,label,first,second) }
+        return 0
+    }
     func uninstallName(admin,label) {
         if admin!=this.registry.root() or not this.catalog.exists() { return false }
         for (i=0;i<#this.namedApps;i++) {
@@ -737,6 +863,7 @@ class Jobs {
         }
     }
     func execute(actor,oid,screen) {
+        if this.catalog.exists() and not this.catalog.healthy() { return null(Process) }
         target=this.registry.resolve(actor,oid,4)
         if not target.exists() { return null(Process) }
         for app in this.namedApps {
@@ -1110,6 +1237,7 @@ class Jobs {
     }
     func finish(j,registry,space,status) {
         if not j.exists() { return true }
+        if j==this.uploadOwner { this.releaseUpload() }
         if not j.closing {
             j.closing=true
             j.closingStatus=status
@@ -1197,6 +1325,16 @@ class Jobs {
     }
     private func syscall(t,registry,screen,space,devices) {
         op=native.eventValue(t.context)
+        if op>=295 and op<=298 {
+            result=0
+            try { result=this.uploadOp(t,op) } catch failure { result=0 }
+            t.answer(result);return
+        }
+        if op>=290 and op<=294 {
+            result=0
+            try { result=this.catalogOp(t,op,screen) } catch failure { result=0 }
+            t.answer(result);return
+        }
         if op==288 or op==289 {
             result=0
             try { result=this.inspectOp(t,op) } catch failure { result=0 }

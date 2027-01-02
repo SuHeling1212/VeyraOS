@@ -44,13 +44,18 @@ if not Persistent.has("Home") {
     assert(Persistent.unlink("Temp.Dir.Leaf"))
     assert(not tree.lookup(root,"Persistent.Temp").exists())
     parentRecord=new Value("bundle","Object") at Persistent.Bundle
-    childRecord=new Value("part","Object") at Persistent.Parts
-    Persistent.publish("Alias",childRecord)
+    childRecord=new Value("part","Object") at Persistent.Parts.Nested.Part
+    Persistent.publish("Alias.Deep.Part",childRecord)
     assert(registry.policy(childRecord).transfer(root,parentRecord))
     parentRecord.link(home)
     assert(Persistent.removeRecord("Bundle",parentRecord))
     assert(not childRecord.exists() and home.exists())
     assert(not tree.lookup(root,"Persistent.Alias").exists())
+    assert(not tree.lookup(root,"Persistent.Parts").exists())
+    replacement=new String("replacement")
+    Persistent.publish("Parts",replacement)
+    assert(Persistent.entry("Parts")==replacement)
+    assert(Persistent.removeRecord("Parts",replacement))
     discard=new .("obsolete") at Persistent.Work.Notes.Discard
     assert(registry.retire(root,discard))
     Persistent.sync()

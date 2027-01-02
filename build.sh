@@ -18,9 +18,11 @@ heap_flag=
 if test "$el1_heap" = 1; then heap_flag=-DVEYRA_EL1_HEAP; fi
 reserve_flag=
 if test "${VEYRA_TEST_KERNEL_HEAP:-0}" = 1; then reserve_flag=-DTEST_KERNEL_RESERVE; fi
+graphdelete_flag=
+if test "${VEYRA_TEST_GRAPH_DELETE:-0}" != 0; then graphdelete_flag=-DTEST_GRAPH_DELETE; fi
 surface_flag=
 if test "${VEYRA_TEST_SURFACE:-0}" = 1; then surface_flag=-DTEST_SURFACE; fi
-aarch64-linux-gnu-gcc ${surface_flag:-} ${reserve_flag:-} ${heap_flag:-} ${pressure_flag:-} -DVEYRA_RAM_MIB="$ram" -c -O2 -ffreestanding -mgeneral-regs-only -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector drivers/virt.c -o build/virt.o
+aarch64-linux-gnu-gcc ${graphdelete_flag:-} ${surface_flag:-} ${reserve_flag:-} ${heap_flag:-} ${pressure_flag:-} -DVEYRA_RAM_MIB="$ram" -c -O2 -ffreestanding -mgeneral-regs-only -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector drivers/virt.c -o build/virt.o
 entry=kernel/main.vir
 if test "${VEYRA_PRESSURE:-0}" = 1; then
     mkdir -p build/check
@@ -76,6 +78,14 @@ if test "${VEYRA_TEST_GC:-0}" = 1; then
     sed "/io.println(\"K15 recovery\")/r tests/gc.vir" kernel/main.vir >build/check/main.vir
     entry=build/check/main.vir
 fi
+if test "${VEYRA_TEST_GRAPH_DELETE:-0}" != 0; then
+    mkdir -p build/check
+    cp kernel/*.vir build/check/
+    case "$VEYRA_TEST_GRAPH_DELETE" in 1|2|3|4) ;; *) exit 2;; esac
+    sed -e "s/CASE_STAGE/$VEYRA_TEST_GRAPH_DELETE/g" tests/graph_delete.vir >build/check/graph_delete.vir
+    sed '/io.println("K15 recovery")/r build/check/graph_delete.vir' kernel/main.vir >build/check/main.vir
+    entry=build/check/main.vir
+fi
 if test "${VEYRA_TEST_GRAPH:-0}" = 1; then
     mkdir -p build/check
     cp kernel/*.vir build/check/
@@ -102,7 +112,7 @@ if test "${VEYRA_TEST_PANIC:-0}" = 1; then
     aarch64-linux-gnu-gcc -c tests/panic.S -o build/panic.o
     aarch64-linux-gnu-objcopy -O binary -j .text build/panic.o build/panic.bin
 fi
-if test -n "${VEYRA_INIT_SLOT:-}${VEYRA_INIT_GRANTS:-}${VEYRA_INIT_NAMED_GRANTS:-}" || test "${VEYRA_INIT_FOREGROUND:-0}" != 0 || test "${VEYRA_INIT_GRAPHICS:-0}" != 0; then
+if test -n "${VEYRA_INIT_SLOT:-}${VEYRA_INIT_GRANTS:-}${VEYRA_INIT_NAMED_GRANTS:-}" || test "${VEYRA_INIT_FOREGROUND:-0}" != 0 || test "${VEYRA_INIT_GRAPHICS:-0}" != 0 || test "${VEYRA_INIT_CATALOG_ADMIN:-0}" != 0; then
     mkdir -p build/check
     if test "$entry" = kernel/main.vir; then cp kernel/*.vir build/check/; fi
     python3 tools/init.py "$entry"

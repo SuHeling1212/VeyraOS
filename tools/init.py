@@ -34,6 +34,7 @@ if not 0 < identity <= 2**63:
     sys.exit("invalid installation ID")
 source = Path(sys.argv[1]).read_text()
 for key, value in {"initialFocus": "true" if focus == "1" else "false",
+                   "initialCatalogAdmin": "true" if os.getenv("VEYRA_INIT_CATALOG_ADMIN")=="1" else "false",
                    "initialInspector": "true" if os.getenv("VEYRA_INIT_INSPECTOR")=="1" else "false",
                    "initialGraphics": "true" if graphics == "1" else "false",
                    "initialNamedGrants": json.dumps(named,ensure_ascii=False),
