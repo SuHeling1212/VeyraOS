@@ -105,6 +105,7 @@ if storageReady and native.catalogAvailable()==1 {
     catch failure { io.println("application catalog recovery") }
 }
 jobs=new Jobs(registry,tree,processes,apps,applicationCatalog,peripherals)
+// TEST BOOT: legacy-apps
 assert(tree.lookup(root,".")==root)
 assert(tree.lookup(root,".devices.serial")==screen)
 assert(tree.relative(root,hardware,"serial")==screen)
@@ -118,6 +119,7 @@ initialNamedGrants=""
 initialSlot=-1
 initialInstallation=0
 initialGrants=""
+initialJob=null(Process)
 if initialSlot>=0 {
     if storageReady and jobs.startBound(initialSlot,registry,screen,initialInstallation) {
         initialJob=jobs.find(initialSlot)
@@ -129,6 +131,26 @@ if initialSlot>=0 {
             if #grantName==0 { continue }
             if jobs.authorizeNamed(root,registry.id(initialJob),grantName,true)!=1 { io.println("init named grant unavailable") }
         }
+    } else { io.println("init unavailable") }
+} else if applicationCatalog.exists() and applicationCatalog.bootName()!="" {
+    definition=tree.relative(root,apps,applicationCatalog.bootName())
+    if definition.exists() {
+        initialJob=jobs.execute(root,registry.id(definition),screen)
+        if initialJob.exists() {
+            flags=applicationCatalog.startupFlags()
+            initialFocus=flags%2==1
+            initialGraphics=math.floor(flags/2)%2==1
+            initialCatalogAdmin=math.floor(flags/4)%2==1
+            initialInspector=math.floor(flags/8)%2==1
+            for grant in applicationCatalog.startupGrants() {
+                if applicationCatalog.matches(grant.label,grant.slot,grant.installation) {
+                    assert(jobs.authorizeNamed(root,registry.id(initialJob),grant.label,true)==1)
+                }
+            }
+        } else { io.println("init unavailable") }
+    }
+}
+if initialJob.exists() {
         if initialInspector {
             for branch in [root,hardware,classes,systemNode] {
                 assert(registry.policy(branch).set(root,initialJob,1))
@@ -149,7 +171,6 @@ if initialSlot>=0 {
             foreground.focus(true)
         }
         io.println("init started")
-    } else { io.println("init unavailable") }
 }
 while true {
     if foreground.exists() and foreground.closing {

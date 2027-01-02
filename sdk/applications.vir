@@ -59,8 +59,16 @@ namespace applications {
     }
     func finishUpload() { return CPU.invoke(297) }
     func abortUpload() { return CPU.invoke(298)==1 }
-    func upload(label,slot,installation,bytes) {
-        if not applications.beginUpload(label,slot,installation,#bytes) { return 0 }
+    // Allocates backing storage internally. Name is the only public identity.
+    func install(label,bytes) {
+        if applications.catalogRequest(string(#bytes)+":"+label,299)!=1 { return 0 }
+        return applications.transferUpload(bytes)
+    }
+    func replace(label,bytes) {
+        if applications.catalogRequest(string(#bytes)+":"+label,300)!=1 { return 0 }
+        return applications.transferUpload(bytes)
+    }
+    private func transferUpload(bytes) {
         offset=0
         while offset<#bytes {
             n=#bytes-offset
@@ -70,7 +78,27 @@ namespace applications {
             if not applications.appendUpload(chunk) { applications.abortUpload();return 0 }
             offset+=n
         }
-        return applications.finishUpload()
+        result=applications.finishUpload()
+        if result==0 { applications.abortUpload() }
+        return result
+    }
+    // Discover only definitions whose execute capability the caller holds.
+    func find(label) {
+        id=applications.next(0)
+        while id>0 {
+            if applications.name(id)==label { return id }
+            id=applications.next(id)
+        }
+        return 0
+    }
+    func launchNamed(label) {
+        id=applications.find(label)
+        if id==0 { return 0 }
+        return applications.launch(id)
+    }
+    func upload(label,slot,installation,bytes) {
+        if not applications.beginUpload(label,slot,installation,#bytes) { return 0 }
+        return applications.transferUpload(bytes)
     }
 
 }

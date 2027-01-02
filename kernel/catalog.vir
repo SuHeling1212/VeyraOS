@@ -23,6 +23,11 @@ class ApplicationCatalog {
     private names={}
     private generation=0
     private frozen=false
+    private bootLabel=""
+    private bootSlot=0
+    private bootInstallation=0
+    private bootFlags=0
+    private launchGrants=array.empty(CatalogItem)
     func healthy() { return not this.frozen }
     init() {
         blank=true
@@ -39,7 +44,8 @@ class ApplicationCatalog {
         if native.catalogIO(0,this.generation%2)!=1 or native.diskCheck()!=this.generation { throw "catalog changed" }
         input=new Stream()
         input.limit=native.diskEnd()
-        if input.get()!="VeyraCatalog1" { throw "invalid application catalog" }
+        format=input.get()
+        if format!="VeyraCatalog1" and format!="VeyraCatalog2" { throw "invalid application catalog" }
         count=fieldInteger(input.get())
         if count<0 or count>input.limit/8 { throw "invalid catalog count" }
         for (i=0;i<count;i++) {
@@ -51,11 +57,43 @@ class ApplicationCatalog {
             this.names[label]=#this.entries
             this.entries=array.append(this.entries,item)
         }
+        if format=="VeyraCatalog2" {
+            this.bootLabel=input.get()
+            this.bootSlot=fieldInteger(input.get())
+            this.bootInstallation=fieldInteger(input.get())
+            this.bootFlags=fieldInteger(input.get())
+            if not this.validPolicy(this.bootLabel,this.bootSlot,this.bootInstallation) or this.bootFlags<0 or this.bootFlags>15 { throw "invalid boot policy" }
+            n=fieldInteger(input.get())
+            if n<0 or n>64 { throw "invalid boot grants" }
+            seen={}
+            for (i=0;i<n;i++) {
+                name=input.get();slot=fieldInteger(input.get());identity=fieldInteger(input.get())
+                if not this.validPolicy(name,slot,identity) or map.contains(seen,name) { throw "invalid boot grant" }
+                seen[name]=1
+                this.launchGrants=array.append(this.launchGrants,new CatalogItem(name,slot,identity))
+            }
+        }
         if input.pos!=input.limit { throw "unexpected catalog trailer" }
     }
     private func valid(label,slot,installation) {
         return validApplicationLabel(label) and slot>=0 and slot<=65535 and math.floor(slot)==slot and installation>0 and installation<=18446744073709551615 and math.floor(installation)==installation and not map.contains(this.names,label)
     }
+    private func validPolicy(label,slot,installation) {
+        return validApplicationLabel(label) and slot>=0 and slot<=65535 and math.floor(slot)==slot and installation>0 and installation<=18446744073709551615 and math.floor(installation)==installation
+    }
+    // The boot option is pinned to one exact installed identity, never a
+    // replacement merely sharing its name. A stale pin grants nothing.
+    func matches(label,slot,installation) {
+        if not this.healthy() or not map.contains(this.names,label) { return false }
+        item=this.entries[this.names[label]]
+        return item.slot==slot and item.installation==installation
+    }
+    func bootName() {
+        if this.matches(this.bootLabel,this.bootSlot,this.bootInstallation) { return this.bootLabel }
+        return ""
+    }
+    func startupFlags() { return this.bootFlags }
+    func startupGrants() { return this.launchGrants }
     func items() { return this.entries }
     func add(label,slot,installation) {
         if not this.valid(label,slot,installation) { return false }
@@ -82,12 +120,23 @@ class ApplicationCatalog {
         if this.frozen { return false }
         output=new Stream()
         output.limit=122880
-        output.put("VeyraCatalog1")
+        if this.bootLabel=="" { output.put("VeyraCatalog1") }
+        else { output.put("VeyraCatalog2") }
         output.put(string(#nextEntries))
         for item in nextEntries {
             output.put(item.label)
             output.put(string(item.slot))
             output.put(string(item.installation))
+        }
+        if this.bootLabel!="" {
+            output.put(this.bootLabel)
+            output.put(string(this.bootSlot))
+            output.put(string(this.bootInstallation))
+            output.put(string(this.bootFlags))
+            output.put(string(#this.launchGrants))
+            for grant in this.launchGrants {
+                output.put(grant.label);output.put(string(grant.slot));output.put(string(grant.installation))
+            }
         }
         next=this.generation+1
         if native.diskSeal(next,output.pos)!=1 { throw "catalog commit failed" }

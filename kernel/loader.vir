@@ -461,6 +461,7 @@ class Jobs {
     private uploadOffset=0
     private uploadInstallation=0
     private uploadLabel=""
+    private uploadReplacing=false
     private apps=null(.)
     private catalog=null(ApplicationCatalog)
     private registry=null(Registry)
@@ -481,12 +482,15 @@ class Jobs {
         budget=width
         if width>1 { budget=4*width }
         for (i=0;i<budget;i++) { this.dispatch=array.append(this.dispatch,new DispatchSlot()) }
-        for (i=0;i<10;i++) { this.application(i) }
         if catalog.exists() {
             for item in catalog.items() {
                 if this.registerNamed(registry.root(),item.label,item.slot,item.installation,false)==0 { throw "application catalog mount failed" }
             }
         }
+    }
+    func prepareLegacy(actor) {
+        if actor!=this.registry.root() { throw "legacy preparation denied" }
+        for (i=0;i<10;i++) { this.application(i) }
     }
     // Exclusive display/input lease: only the root can designate a
     // live process. Creating an off-screen Surface grants no device access.
@@ -729,10 +733,43 @@ class Jobs {
         this.uploadLength=0
         this.uploadOffset=0
         this.uploadLabel=""
+        this.uploadReplacing=false
     }
     private func uploadOp(t,op) {
         job=t.job
         if t.context!=job.context or not job.messageReady() or job.closing or not this.catalogAllowed(job) { return 0 }
+        if op==299 or op==300 {
+            if this.uploadOwner.exists() { return 0 }
+            request=messageText(job.context,511)
+            args=string.split(request,":")
+            if #args<2 { return 0 }
+            length=fieldInteger(args[0]);label=string.slice(request,#args[0]+1,#request)
+            if not validApplicationLabel(label) or length<=0 or length>2097152 or length%4!=0 { return 0 }
+            existing=0
+            for app in this.namedApps { if app.name()==label { existing=this.registry.id(app);break } }
+            if (op==299 and existing!=0) or (op==300 and existing==0) { return 0 }
+            if existing!=0 { for activeJob in this.active { if activeJob.applicationId==existing { return 0 } } }
+            start=0
+            slot=-1
+            // Never reuse a referenced code slot even if external media has
+            // corrupted its header. Native scan never overwrites nonzero headers.
+            while start<=65535 {
+                candidate=native.appVacantFrom(start,length)
+                if candidate==0 { return 0 }
+                slot=candidate-1
+                occupied=false
+                for app in this.namedApps { if app.code().slot==slot { occupied=true;break } }
+                for activeJob in this.active { if activeJob.slot==slot { occupied=true;break } }
+                if not occupied { break }
+                start=slot+1
+                slot=-1
+            }
+            if slot<0 { return 0 }
+            identity=native.clockMillis()*65536+slot+1
+            this.uploadSlot=slot;this.uploadLength=length;this.uploadInstallation=identity
+            this.uploadLabel=label;this.uploadOffset=0;this.uploadOwner=job;this.uploadReplacing=op==300
+            return 1
+        }
         if op==295 {
             if this.uploadOwner.exists() { return 0 }
             request=messageText(job.context,511)
@@ -767,11 +804,12 @@ class Jobs {
         }
         if op==297 {
             if this.uploadOffset!=this.uploadLength { return 0 }
-            slot=this.uploadSlot; length=this.uploadLength; expected=this.uploadInstallation; label=this.uploadLabel
+            slot=this.uploadSlot; length=this.uploadLength; expected=this.uploadInstallation; label=this.uploadLabel; replacing=this.uploadReplacing
             this.releaseUpload()
             if native.appUploadCommit(slot,length,expected)!=1 { return 0 }
             // If catalog commit fails, a complete unregistered Binary remains,
             // eligible for an explicit safe register request.
+            if replacing { return this.replaceName(this.registry.root(),label,slot,expected) }
             return this.installName(this.registry.root(),label,slot,expected)
         }
         return 0
@@ -984,7 +1022,7 @@ class Jobs {
     private func launchChild(t,slot,registry,screen,capture) {
         j=t.job
         try {
-            if j.childResult[slot]!=0 or not registry.policy(this.application(slot)).allows(j,4) {
+            if j.childResult[slot]!=0 or not map.contains(this.appIndex,string(slot)) or not registry.policy(this.application(slot)).allows(j,4) {
                 t.answer(0)
                 return
             }
@@ -1342,7 +1380,7 @@ class Jobs {
             }
             t.answer(reply);return
         }
-        if op>=295 and op<=298 {
+        if op>=295 and op<=300 {
             result=0
             try { result=this.uploadOp(t,op) } catch failure { result=0 }
             t.answer(result);return

@@ -55,6 +55,20 @@ JDK 与交叉编译工具在构建宿主运行。QEMU 10.0.13 ARM64 virt、Corte
 
 删除的 REPL 专属功能不会重新引入。原算术/字符串/集合/分支/递归、失败隔离、对象访问权限及 UTF-8 数据覆盖已经迁移为真正编译并运行的 EL0 程序；旧的终端 ABI 280–283 必须拒绝调用。图形合成和多应用启动测试不再引用已删除的终端模块。
 
+## 普通命名应用部署
+
+默认内核不依赖应用镜像，也不预建数字槽位的应用定义。现有编译时 init 绑定仍保留为旧测试/维护接口，普通启动可从受控离线配置的对象盘读取持久启动定义，不需要编译时注入。调用：
+```sh
+python3 tools/deploy.py objects.raw install manager manager.bin
+python3 tools/deploy.py objects.raw install worker worker.bin
+python3 tools/deploy.py objects.raw boot manager --catalog --grant worker
+./build.sh
+VEYRA_DISK=objects.raw ./run.sh
+```
+只有明确配置的启动定义才自动运行。可选 `--graphics`、`--inspect`、`--foreground` 单独赋予范围有限的权限；没有隐含 root。boot policy 通过新旧两代兼容的 catalog 清单固定名称、实际 slot 与 installation ID；旧目录仍能读取，替换或移除后旧 pin 不得启动或授权给新代码。离线工具先刷新机器码、再发布映像头、最后提交目录，遇到非空旧头不会覆盖；仅用于停止的磁盘，`--reserve` 显式预留稀疏空安装容量。
+
+SDK `applications.find`、`launchNamed`、`install(label,bytes)`、`replace(label,bytes)` 不暴露数字槽位。运行时需要目录管理权限才能安装/更新；自动扫描已经预留的空 backing slot，先完成全部写入和 CRC/flush 再提交目录。替换必须等待旧实例退出，新定义不继承执行权。普通执行发现仅返回有明确 execute 授权的定义。原低层 slot 接口仍兼容测试及已有客户端。卸载未物理擦除二进制，不能自动复用旧非空 slot。容量耗尽时返回失败，不覆盖。
+
 ## 运行时应用管理及删除事务
 
 受信任启动配置 `VEYRA_INIT_CATALOG_ADMIN=1` 仅为经过安装 ID 校验的启动进程授予应用目录的管理权限，非根权限，也不隐含执行权。普通应用不能管理目录。SDK applications 提供 register、lookup、update、uninstall、grantExecution，以及 beginUpload / appendUpload / finishUpload / abortUpload 和 upload。上传要求已经预留的空安装槽、合法长度和非零安装 ID；载荷按块写入，完成 CRC32 计算并刷新后才写 VPA1 头。头未发布的中断上传无法执行，不覆盖已有镜像。目录登记失败可能留下完整但未登记的 Binary，可通过显式 register 重试；卸载和更新不抹除旧镜像字节。更新需要旧程序全部退出，生成新定义身份，不继承旧代码的执行授权。目录登记及更新校验真实代码 CRC。

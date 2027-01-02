@@ -236,6 +236,19 @@ U virel_u64_2_appUploadReady(U index,U length) {
     for(U i=0;i<4096;i++) if(MEM(B,DATA+i)) return 0;
     return 1;
 }
+// Find a vacant backing slot by capacity rather than exposing its number to EL0.
+U virel_u64_2_appVacantFrom(U start,U length) {
+    U dev=MEM(U,0);
+    if(!dev||start>65535||!length||length>BLOCK||length%4) return 0;
+    U blocks=(length+4095)/4096,capacity=REG(256)/8;
+    for(U index=start;index<=65535;index++) {
+        U first=128+513*index;
+        if(first+1+blocks>capacity) return 0;
+        if(!transfer(0,first)) return 0;
+        if(virel_u64_0_diskBlank()) return index+1;
+    }
+    return 0;
+}
 U virel_u64_4_appUploadWrite(U context,U index,U offset,U count) {
     if(index>65535||offset>=BLOCK||count==0||count>511||count>BLOCK-offset) return 0;
     // Validate all application bytes before using the disk scratch.
