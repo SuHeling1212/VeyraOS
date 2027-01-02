@@ -26,10 +26,12 @@ if test "$boot_selftest" = 1; then
 else
     rm -f build/probe.bin build/check/selftest_entry.vir build/check/selftest_scheduler.vir build/check/selftest_data.vir
 fi
-aarch64-linux-gnu-gcc ${probe_flag:-} -DVEYRA_RAM_MIB="$ram" -c arch/arm64/enter.S -o build/enter.o
-aarch64-linux-gnu-gcc -DVEYRA_RAM_MIB="$ram" -c arch/arm64/boot.S -o build/boot.o
+aarch64-linux-gnu-gcc $vkm_flag ${probe_flag:-} -DVEYRA_RAM_MIB="$ram" -c arch/arm64/enter.S -o build/enter.o
+aarch64-linux-gnu-gcc $vkm_flag -DVEYRA_RAM_MIB="$ram" -c arch/arm64/boot.S -o build/boot.o
 pressure_flag=
 if test "${VEYRA_PRESSURE:-0}" = 1; then pressure_flag=-DTEST_PRESSURE; fi
+vkm_flag=
+if test "${VEYRA_VKM:-0}" = 1; then vkm_flag="-DVEYRA_VKM -mno-outline-atomics"; fi
 heap_flag=
 if test "$el1_heap" = 1; then heap_flag=-DVEYRA_EL1_HEAP; fi
 reserve_flag=
@@ -38,7 +40,7 @@ graphdelete_flag=
 if test "${VEYRA_TEST_GRAPH_DELETE:-0}" != 0; then graphdelete_flag=-DTEST_GRAPH_DELETE; fi
 surface_flag=
 if test "${VEYRA_TEST_SURFACE:-0}" = 1; then surface_flag=-DTEST_SURFACE; fi
-aarch64-linux-gnu-gcc ${graphdelete_flag:-} ${surface_flag:-} ${reserve_flag:-} ${heap_flag:-} ${pressure_flag:-} -DVEYRA_RAM_MIB="$ram" -c -O2 -ffreestanding -mgeneral-regs-only -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector drivers/virt.c -o build/virt.o
+aarch64-linux-gnu-gcc $vkm_flag ${graphdelete_flag:-} ${surface_flag:-} ${reserve_flag:-} ${heap_flag:-} ${pressure_flag:-} -DVEYRA_RAM_MIB="$ram" -c -O2 -ffreestanding -mgeneral-regs-only -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector drivers/virt.c -o build/virt.o
 entry=$boot_source
 if test "${VEYRA_PRESSURE:-0}" = 1; then
     mkdir -p build/check
@@ -153,3 +155,4 @@ if test "$el1_heap" = 1; then set -- "$@" --kernel-heap on; fi
 echo "$ram" >build/ram-mib
 printf "%s\n" "${VEYRA_TEST_FIXTURE:-0}" >build/test-fixture
 printf "%s\n" "$boot_selftest" >build/test-selfboot
+echo "${VEYRA_VKM:-0}" >build/vkm-enabled

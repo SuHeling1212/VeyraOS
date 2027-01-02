@@ -200,6 +200,11 @@ class Execution extends . {
 class System extends . {
     init(name) { super(name) }
 }
+class KernelModule extends System {
+    init(name) { super(name) }
+    public func abiVersion() { return 1 }
+    public func persistentActor() { return false }
+}
 class Root extends System {
     init() { super(".") }
 }

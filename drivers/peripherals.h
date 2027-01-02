@@ -347,6 +347,30 @@ U virel_u64_5_paintRect(U x,U y,U w,U h,U color) {
         for(U col=x;col<x+w;col++) AT(W,PIXELS+4*(row*VIEW_W+col))=color;
     return 1;
 }
+#ifdef VEYRA_VKM
+#include "vkm.h"
+#endif
+U virel_u64_0_moduleBoot(void) {
+#ifdef VEYRA_VKM
+    vkPrepare();
+    if(!vkLoad()) return 2;
+    if(!vkClaim(VK_LIVE,VK_LIVE+1) || vkUnload()) return 2;
+    vkPublish(VK_LIVE);
+    return 1;
+#else
+    return 0;
+#endif
+}
+U virel_u64_0_moduleCycle(void) {
+#ifdef VEYRA_VKM
+    if(!AT(U,INPUT_KEY+768) || !AT(U,INPUT_PTR+768)) return 0;
+    U key=AT(U,INPUT_KEY+768),ptr=AT(U,INPUT_PTR+768);
+    if(!vkUnload() || vkCall(4,1) || !vkLoad()) return 0;
+    return vkCall(3,key)==1 && vkCall(3,ptr)==2;
+#else
+    return 0;
+#endif
+}
 U virel_u64_1_peripheralInit(U dev) {
     if(dev<0xa000000 || dev>=0xa004000 || dev%512) return 0;
     if(REG(0)!=0x74726976 || REG(4)!=2) return 0;
@@ -357,6 +381,11 @@ U virel_u64_1_peripheralInit(U dev) {
            !virel_u64_0_presentView()) return 0;
         return 3;
     }
+#ifdef VEYRA_VKM
+    return vkCall(3,dev);
+}
+U virel_u64_1_inputEvent(U kind) { return vkCall(4,kind); }
+#else
     if(REG(8)!=18) return 0;
     // VIRTIO_INPUT_CFG_EV_BITS for EV_REL or EV_KEY.
     AT(H,dev+256)=0x0211; fence();
@@ -394,6 +423,7 @@ U virel_u64_1_inputEvent(U kind) {
     return ev;
 }
 
+#endif
 // Caller supplies a five-bit row mask per line, least significant row first.
 U virel_u64_5_paintGlyph(U x,U y,U mask,U scale,U color) {
     if(!AT(U,GPU_CTRL+768)||!scale || scale>2 || x>VIEW_W-5*scale || y>VIEW_H-7*scale || color>0xffffff) return 0;
