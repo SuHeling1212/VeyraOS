@@ -1,4 +1,4 @@
-// A single explicitly authorized EL0 graphics manager may own a Venus context.
+// A single explicitly authorized EL0 graphics manager or delegated surface client may own a Venus context.
 // The guest wire protocol is carried in bounded messages; CPU mappings and
 // VirtIO resource IDs are managed here, never supplied as physical pointers.
 #define VENUS_OWNER AT(U,GPU_CTRL+864)
@@ -21,6 +21,7 @@ static int venusCreateBlob(W resource,U blob,U size) {
     AT(U,req+40)=blob;AT(U,req+48)=size;
     return gpuExchange(56,0x10c);
 }
+U virel_u64_0_venusAvailable(void) { return AT(U,GPU_CTRL+768) && GPU_PCI_COMMON && GPU_VERSION>=0x400000 ? GPU_VERSION : 0; }
 U virel_u64_1_venusOpen(U task) {
     if(!taskSlot(task)||VENUS_OWNER||!GPU_PCI_COMMON||!GPU_HOSTMEM||GPU_HOSTMEM_SIZE<2*BLOCK||GPU_VERSION<0x400000) return 0;
     if(!gpuRequest(0x200)) return 0;

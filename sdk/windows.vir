@@ -1,0 +1,145 @@
+// User-mode window composition policy. Kernel exposes only Surface access,
+// actual blits, the display lease and explicitly authorized input routing.
+import "graphics.vir"
+import "devices.vir"
+namespace windows {
+    class Window {
+        id=0
+        x=0
+        y=0
+        width=0
+        height=0
+        init(id,w,h) { this.id=id;this.width=w;this.height=h }
+    }
+    class Manager {
+        private output=null(graphics.Surface)
+        private layers=array.empty(Window)
+        private active=0
+        private mx=0
+        private my=0
+        init(output) {
+            if not output.isOpen() or not output.focused() { throw "display manager required" }
+            this.output=output
+        }
+        private func index(id) {
+            for (i=0;i<#this.layers;i++) { if this.layers[i].id==id { return i } }
+            return -1
+        }
+        public func sync() {
+            live=array.empty(Window)
+            // Preserve stacking order for previously shared surfaces.
+            for old in this.layers {
+                size=this.output.clientSize(old.id)
+                if size!=0 {
+                    old.width=math.floor(size/65536);old.height=size%65536
+                    live=array.append(live,old)
+                }
+            }
+            this.layers=live
+            id=this.output.nextClient(0)
+            while id>0 {
+                if this.index(id)<0 {
+                    size=this.output.clientSize(id)
+                    if size>0 {
+                        w=new Window(id,math.floor(size/65536),size%65536)
+                        w.x=(#this.layers*16)%this.output.width()
+                        w.y=(#this.layers*16)%this.output.height()
+                        this.layers=array.append(this.layers,w)
+                    }
+                }
+                next=this.output.nextClient(id)
+                if next!=0 and next<=id { return false }
+                id=next
+            }
+            if this.index(this.active)<0 { this.active=0 }
+            return true
+        }
+        public func count() { return #this.layers }
+        public func windowId(index) {
+            if index<0 or index>=#this.layers { return 0 }
+            return this.layers[index].id
+        }
+        public func focus() { return this.active }
+        public func place(id,x,y) {
+            i=this.index(id)
+            if i<0 or math.floor(x)!=x or math.floor(y)!=y or x< -400 or x>400 or y< -256 or y>256 { return false }
+            this.layers[i].x=x;this.layers[i].y=y
+            return true
+        }
+        public func bringFront(id) {
+            i=this.index(id)
+            if i<0 { return false }
+            w=this.layers[i]
+            this.layers=array.append(array.remove(this.layers,i),w)
+            return true
+        }
+        public func activate(id) {
+            if id==0 { this.active=0;return true }
+            if not this.bringFront(id) { return false }
+            this.active=id
+            return true
+        }
+        public func hit(x,y) {
+            if x<0 or y<0 or x>=this.output.width() or y>=this.output.height() { return 0 }
+            i=#this.layers
+            while i>0 {
+                i--;w=this.layers[i]
+                if x>=w.x and x<w.x+w.width and y>=w.y and y<w.y+w.height { return w.id }
+            }
+            return 0
+        }
+        public func draw(background) {
+            if not this.sync() { return false }
+            this.output.fill(background)
+            for w in this.layers {
+                left=w.x;top=w.y;right=w.x+w.width;bottom=w.y+w.height
+                if left<0 { left=0 }
+                if top<0 { top=0 }
+                if right>this.output.width() { right=this.output.width() }
+                if bottom>this.output.height() { bottom=this.output.height() }
+                if right>left and bottom>top {
+                    if not this.output.blit(w.id,left,top,left-w.x,top-w.y,right-left,bottom-top) { return false }
+                }
+            }
+            return this.output.present()
+        }
+        public func key(packet) {
+            if packet<=0 or this.active==0 { return false }
+            return this.output.route(this.active,1,packet)
+        }
+        public func pointer(x,y,packet) {
+            if math.floor(x)!=x or math.floor(y)!=y or x<0 or y<0 or x>=this.output.width() or y>=this.output.height() or packet<=0 { return false }
+            this.mx=x;this.my=y
+            target=this.hit(x,y)
+            if graphics.eventType(packet)==1 and graphics.eventCode(packet)==272 and graphics.eventValue(packet)==1 {
+                if not this.activate(target) { return false }
+            }
+            if target==0 { return false }
+            return this.output.route(target,2,packet)
+        }
+        public func pointerX() { return this.mx }
+        public func pointerY() { return this.my }
+        public func pollInput() {
+            if not this.sync() { return false }
+            for (i=0;i<128;i++) {
+                packet=devices.mouse()
+                if packet==0 { break }
+                x=this.mx;y=this.my
+                if graphics.eventType(packet)==2 {
+                    code=graphics.eventCode(packet);delta=graphics.eventValue(packet)
+                    if code==0 { x+=delta }
+                    if code==1 { y+=delta }
+                }
+                if x<0 { x=0 };if x>=this.output.width() { x=this.output.width()-1 }
+                if y<0 { y=0 };if y>=this.output.height() { y=this.output.height()-1 }
+                this.pointer(x,y,packet)
+            }
+            for (i=0;i<128;i++) {
+                packet=devices.keyboard()
+                if packet==0 { break }
+                this.key(packet)
+            }
+            return true
+        }
+    }
+}

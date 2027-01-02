@@ -28,6 +28,15 @@ namespace graphics {
             this.w=width
             this.h=height
         }
+        public func resize(width,height) {
+            if this.first==0 or width<1 or width>400 or height<1 or height>256 or math.floor(width)!=width or math.floor(height)!=height { return false }
+            Shared.store(513,width%256);Shared.store(514,math.floor(width/256))
+            Shared.store(515,height%256);Shared.store(516,math.floor(height/256))
+            next=CPU.invoke(268)
+            if next==0 { return false }
+            this.first=next;this.w=width;this.h=height
+            return true
+        }
         public func width() { return this.w }
         public func height() { return this.h }
         public func isOpen() { return this.first!=0 }

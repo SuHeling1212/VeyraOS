@@ -32,6 +32,12 @@ machine=virt,gic-version=3
 if [ "${VEYRA_VENUS:-0}" = 1 ]; then machine="$machine,highmem-ecam=off,highmem-mmio=off"; fi
 cpus=${VEYRA_CPUS:-1}
 case "$cpus" in 1|2|3|4) ;; *) echo "expected 1..4 CPUs" >&2; exit 2;; esac
+# QEMU 10.0.x MTTCG may stall host-visible blob UNMAP with sleeping
+# secondary vCPUs. Keep guest SMP, but use serialized TCG for this software
+# Vulkan profile. This is a host compatibility setting, not a speed claim.
+if [ "${VEYRA_VENUS:-0}" = 1 ] && [ "$cpus" -gt 1 ]; then
+    set -- "$@" -accel tcg,thread=single
+fi
 # QEMU's ELF boot does not pass the Linux boot protocol's FDT pointer.
 # Export the hardware description for this machine, then load it read-only.
 dtb=${VEYRA_DTB:-build/virt-$cpus-${VEYRA_DEVICES:-0}.dtb}

@@ -229,7 +229,11 @@ class Peripherals {
                 io.println("Vulkan API version")
                 io.println(native.venusReplyWord(3))
                 io.println("Venus transport verified")
-            } else { io.println(status);io.println("Venus unavailable; CPU graphics remain active") }
+            } else {
+                io.println(status)
+                if native.scanoutAvailable()==1 { io.println("Venus unavailable; CPU graphics remain active") }
+                else { io.println("GPU transport unavailable; use default 2D boot") }
+            }
         }
     }
     func event(reg,actor,name) {

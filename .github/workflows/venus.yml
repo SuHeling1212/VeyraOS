@@ -27,3 +27,4 @@ jobs:
       - run: python3 tests/vulkan_device.py
       - run: python3 tests/vulkan_access.py
       - run: python3 tests/vulkan_triangle.py
+      - run: VEYRA_MULTI_VENUS=1 python3 tests/multi_window.py

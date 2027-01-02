@@ -16,11 +16,12 @@
 
 ## SDK
 
-- devices.vir 提供 keyboard、mouse、displaySize、uptimeMillis、clockSeconds 和可读设备查找。原始输入要求显示租约。graphics 中保留旧方法。窗口客户只读取 routedKeyboard 和 routedMouse。
+- devices.vir 提供 keyboard、mouse、displaySize、uptimeMillis、clockSeconds 和可读设备查找。原始输入要求显示租约。graphics 中保留旧方法用于兼容，窗口管理 SDK 从 devices 读取原始硬件事件；窗口客户只读取 routedKeyboard 和 routedMouse。
 - objects.vir 的 child 返回可见路径边，格式为十进制 OID、点和绑定名。field 的索引 0 至 4 对应类型、名称、版本、访问级别和持久标记。每次查询重新检查权限。启动时的检查器授权仅含根和指定分支、设备及类描述符的读取，不包含全局管理权。
 - graphics.vir 的 Surface 提供裁剪矩形、线段、位图、填充、像素、授权合成、路由、present 和 close。共享区仍为每像素 64 位，扫描缓冲为 32 位。驱动先校验颜色，仅复制变化像素，并向设备提交变化包围矩形。每帧仍需扫描。上限 400×256，尚无动态模式选择。
-- ui.vir 提供 5×7 字体，按 Unicode 码点读取，字库限拉丁字母、数字和少量符号，缺字显示问号。检查器提供列表和详情布局，尚无通用窗口控件库。applications.vir 提供 next、name、launch、pause、resume、status、stop、nextProcess。
-- 未提供独立终端、通用 GPU 或块存储 SDK。键鼠和显存受内核控制，应用不获得物理地址。
+- ui.vir 提供 5×7 字体，按 Unicode 码点读取，字库限拉丁字母、数字和少量符号，缺字显示问号。检查器提供列表和详情布局，尚无通用窗口控件库。
+- windows.vir 是独立 EL0 的窗口策略库：按可见共享 Surface 维护位置、层级、剪裁、鼠标命中和键盘焦点；不包含桌面应用或内核窗口管理器。applications.vir 提供 next、name、launch、pause、resume、status、stop、nextProcess。
+- 未提供独立终端、完整 Vulkan ICD 或通用块存储 SDK。键鼠和显存受内核控制，应用不获得物理地址。
 
 ## 验收记录
 
@@ -48,6 +49,18 @@ JDK 与交叉编译工具在构建宿主运行。QEMU 10.0.13 ARM64 virt、Corte
 本地验证使用 QEMU 10.0.13、virglrenderer 1.1.0 和 Mesa Lavapipe，宿主没有物理 DRM GPU 节点，Vulkan API 响应为 1.3.309。CPU 后端软件执行 Vulkan，不代表物理 GPU 加速；没有验证原生 ARM GPU 驱动、Vulkan WSI/交换链或完整 Khronos CTS。离屏渲染读回与桌面合成/显示是不同路径。
 
 复现环境：Debian trixie，安装 qemu-system-arm、qemu-system-gui、virgl-server、Mesa Vulkan 驱动、libvulkan1、libegl1、libegl-mesa0、libgl1、libglx-mesa0、libgbm1、libgl1-mesa-dri、glslang-tools、AArch64 GCC、JDK 21；设 `SDL_VIDEODRIVER=offscreen EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json RENDER_SERVER_EXEC_PATH=/usr/libexec/virgl_render_server`，依序运行上述三个测试。独立 Venus CI 验证软件 Vulkan；普通 ARM64 CI 继续测试 CPU 图形、真实合成和其他回归。
+
+## 多应用图形呈现
+
+每个独立 EL0 进程目前拥有一个 Surface。其对象身份、相关授权和共享管理者在 resize 时保持不变。resize 成功后重新绘制（旧像素清空）；失败时原有尺寸、映射和像素不变。若原地址无法扩展，先分配新的连续共享页范围，再释放旧页；绝不覆盖其他共享映射。系统退出或撤销共享会清理访问和输入队列。
+
+用户态 `windows.Manager` 使用 `Surface` 的明确共享能力，以 `place`、`bringFront`、`activate`、`hit`、`draw`、`pollInput` 管理位置、层级、焦点和裁剪；内核只提供合法传输、真实扫描输出与事件路由。无需将桌面或窗口管理策略链接进内核。
+
+显示管理器可通过 `vulkan.delegate(surfaceId)` 将单个 Venus 上下文权限暂时委派给一个已经主动共享的客户端 Surface；其他进程不可访问，撤销共享、失去显示租约、退出或终止即撤销并销毁上下文。`Context.renderInto(surface,vertex,fragment,x,y,width,height)` 等待 Vulkan fence 并实际读回 RGBA8，转换为 RGB888，写入指定 Surface 后由普通合成链路呈现；这是显式同步的 CPU 拷贝，不是 WSI 或零拷贝加速。
+
+`tests/multi_window.py` 独立编译 3 个 EL0 程序并使用磁盘命名启动策略，实际验证遮挡、移动、负坐标剪裁、键鼠输入、图层变化、自然退出及强制终止。普通 CPU 图形的 QMP 截图为 307215 字节，包含红色及绿色窗口实际像素。Venus 专项设置 `VEYRA_MULTI_VENUS=1`，同一窗口路径中的绿色三角形由客户端提交真实 SPIR-V 绘制，验证实际像素、合成与 `present` 应答；软件 GL 前端 QMP screendump 可能返回 no surface，不能声称获得该前端的截图。在 320 MiB 实际物理页压力下，`tests/surface_native.py` 额外验证 resize 失败回滚、共享映射隔离、迁移、收缩与最终回收。
+
+本地 QEMU 10.0.13 多 vCPU MTTCG 的 host-visible blob UNMAP 会超时。Venus 软件仿真配置在多个 guest vCPU 时采用 `-accel tcg,thread=single`，保持四个 guest vCPU 的功能调度但不将其表示为宿主并行性能；默认 CPU 图形保持原本的多线程 TCG。物理 GPU 加速、完整交换链及原生硬件驱动仍未验证。
 
 ## 回归测试的专用驱动
 

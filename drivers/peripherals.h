@@ -181,6 +181,7 @@ U virel_u64_1_pciGPUInit(U ecam) {
     return 1;
 }
 #include "venus_session.h"
+U virel_u64_0_scanoutAvailable(void) { return AT(U,GPU_CTRL+768)!=0; }
 U virel_u64_0_presentView(void) {
     return gpuRequest(0x105) && gpuRequest(0x104);
 }

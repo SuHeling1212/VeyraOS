@@ -156,6 +156,59 @@ U virel_u64_1_surfaceClose(U task) {
     SURFACE_BASE(s)=SURFACE_COUNT(s)=SURFACE_W(s)=SURFACE_H(s)=0;
     return 1;
 }
+// Resize keeps the Surface identity and old mapping on allocation failure.
+// On success contents are cleared: callers explicitly redraw at the new stride.
+U virel_u64_3_surfaceResize(U task,U width,U height) {
+    U s=surfaceSlot(task);
+    if(!s||!SURFACE_COUNT(s)||!width||width>SURFACE_MAX_W||!height||height>SURFACE_MAX_H) return 0;
+    U old=SURFACE_COUNT(s),first=SURFACE_BASE(s),count=(width*height+511)/512;
+    if(old>253||first<4||first+old>257) return 0;
+    if(width==SURFACE_W(s)&&height==SURFACE_H(s)) return first;
+    U oldids[253],newids[253];
+    for(U i=0;i<old;i++) {
+        U index=FRAME_KEY(s,first+i);
+        if(!GRANT(s,first+i)||index>=FRAME_COUNT||!FRAME_ID(index)||GRANT(s,first+i)!=descriptor(index)) return 0;
+        oldids[i]=FRAME_ID(index);
+    }
+    U target=first,keep=old<count?old:count;
+    // Prefer in-place growth/shrink. If it would overwrite another mapping,
+    // allocate a separate contiguous range before releasing the old one.
+    int inplace=first+count<=257;
+    if(inplace) for(U n=old;n<count;n++) if(GRANT(s,first+n)) { inplace=0;break; }
+    if(!inplace) {
+        U run=0;target=0;keep=0;
+        for(U n=4;n<=256;n++) {
+            if(GRANT(s,n)) { run=0;continue; }
+            if(!run) target=n;
+            if(++run==count) break;
+        }
+        if(run!=count) return 0;
+    }
+    U made=keep;
+    for(;made<count;made++) {
+        U id=virel_u64_0_frameAlloc();
+        if(!id) break;
+        if(!attachFrame(s,target+made,frameIndex(id))) { virel_u64_1_frameFree(id);break; }
+        newids[made]=id;
+    }
+    if(made!=count) {
+        for(U i=keep;i<made;i++) detachPage(s,target+i);
+        if(made>keep) invalidate();
+        for(U i=keep;i<made;i++) virel_u64_1_frameFree(newids[i]);
+        return 0;
+    }
+    for(U i=keep;i<old;i++) detachPage(s,first+i);
+    invalidate();
+    for(U i=keep;i<old;i++) virel_u64_1_frameFree(oldids[i]);
+    // Clear retained pixels as their stride changes; freshly allocated pages
+    // are zeroed by the ordinary frame allocator.
+    for(U i=0;i<keep;i++) {
+        U addr=page(frameIndex(oldids[i]));
+        for(U off=0;off<4096;off+=8) WORD(addr+off)=0;
+    }
+    SURFACE_BASE(s)=target;SURFACE_COUNT(s)=count;SURFACE_W(s)=width;SURFACE_H(s)=height;
+    return target;
+}
 U virel_u64_1_surfaceBase(U task) {
     U s=surfaceSlot(task);
     return s?SURFACE_BASE(s):0;

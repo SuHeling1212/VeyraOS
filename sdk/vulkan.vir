@@ -15,6 +15,17 @@ namespace vulkan {
     func newObject(op,device,description,id) {
         return vulkan.join([vulkan.header(op,device),[1,0],description,[0,0,1,0],vulkan.wide(id)])
     }
+    // Only the live display manager can delegate its single Venus context
+    // to an explicitly shared off-screen Surface. Zero revokes the grant.
+    func delegate(surfaceId) {
+        CPU.invoke(62001)
+        data=string.encode(string(surfaceId))
+        if #data>32 { return false }
+        Shared.store(512,#data)
+        for (i=0;i<#data;i++) { Shared.store(513+i,data[i]) }
+        return CPU.invoke(348)==1
+    }
+    func available() { CPU.invoke(62001);return CPU.invoke(349)>0 }
     class Context {
         version=0
         instance=10
@@ -214,6 +225,21 @@ namespace vulkan {
             assert(this.releaseObject(51,buf))
             assert(this.releaseObject(22,imem) and this.releaseObject(22,bmem))
             return pixels
+        }
+        // Explicit RGBA8 readback -> RGB888 Surface copy; not zero-copy WSI.
+        // render() waits for the fence and releases all render resources first.
+        public func renderInto(surface,vertex,fragment,x,y,width,height) {
+            if not surface.isOpen() or x<0 or y<0 or x+width>surface.width() or y+height>surface.height() { throw "target surface bounds" }
+            pixels=this.render(vertex,fragment,width,height)
+            for (i=0;i<#pixels;i++) {
+                rgba=pixels[i]
+                red=rgba%256
+                green=math.floor(rgba/256)%256
+                blue=math.floor(rgba/65536)%256
+                pixels[i]=red*65536+green*256+blue
+            }
+            surface.bitmap(x,y,width,height,pixels)
+            return true
         }
         public func exportMemory(id,bytes) {
             Shared.store(512,id);Shared.store(513,bytes)
