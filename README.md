@@ -21,4 +21,4 @@ VEYRA_DEVICES=1 VEYRA_DISPLAY=gtk ./run.sh
 
 ![QEMU 真实帧，根对象及滚动后选中的类集合](docs/inspector.png)
 
-显示使用 CPU 和 VirtIO-GPU 2D。Venus 仅通过传输探测，应用尚不能使用 Vulkan。
+显示使用 CPU 和 VirtIO-GPU 2D。可通过 Vulkan Venus SDK 在已授权的用户态应用执行离屏渲染；当前验证使用宿主 Mesa Lavapipe 软件 Vulkan，尚未验证物理 GPU 加速与窗口交换链。

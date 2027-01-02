@@ -16,7 +16,7 @@ jobs:
       VK_ICD_FILENAMES: /usr/share/vulkan/icd.d/lvp_icd.json
       RENDER_SERVER_EXEC_PATH: /usr/libexec/virgl_render_server
     steps:
-      - run: apt-get update && apt-get install -y ca-certificates git python3 openjdk-21-jdk-headless gcc-aarch64-linux-gnu qemu-system-arm qemu-system-gui virgl-server mesa-vulkan-drivers libgl1-mesa-dri glslang-tools
+      - run: apt-get update && apt-get install -y ca-certificates git python3 openjdk-21-jdk-headless gcc-aarch64-linux-gnu qemu-system-arm qemu-system-gui virgl-server mesa-vulkan-drivers libvulkan1 libegl1 libegl-mesa0 libgl1 libglx-mesa0 libgbm1 libgl1-mesa-dri glslang-tools
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:

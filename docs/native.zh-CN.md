@@ -47,7 +47,7 @@ JDK 与交叉编译工具在构建宿主运行。QEMU 10.0.13 ARM64 virt、Corte
 
 本地验证使用 QEMU 10.0.13、virglrenderer 1.1.0 和 Mesa Lavapipe，宿主没有物理 DRM GPU 节点，Vulkan API 响应为 1.3.309。CPU 后端软件执行 Vulkan，不代表物理 GPU 加速；没有验证原生 ARM GPU 驱动、Vulkan WSI/交换链或完整 Khronos CTS。离屏渲染读回与桌面合成/显示是不同路径。
 
-复现环境：Debian trixie，安装 qemu-system-arm、qemu-system-gui、virgl-server、Mesa Vulkan 驱动、glslang-tools、AArch64 GCC、JDK 21；设 `SDL_VIDEODRIVER=offscreen EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json RENDER_SERVER_EXEC_PATH=/usr/libexec/virgl_render_server`，依序运行上述三个测试。独立 Venus CI 验证软件 Vulkan；普通 ARM64 CI 继续测试 CPU 图形、真实合成和其他回归。
+复现环境：Debian trixie，安装 qemu-system-arm、qemu-system-gui、virgl-server、Mesa Vulkan 驱动、libvulkan1、libegl1、libegl-mesa0、libgl1、libglx-mesa0、libgbm1、libgl1-mesa-dri、glslang-tools、AArch64 GCC、JDK 21；设 `SDL_VIDEODRIVER=offscreen EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json RENDER_SERVER_EXEC_PATH=/usr/libexec/virgl_render_server`，依序运行上述三个测试。独立 Venus CI 验证软件 Vulkan；普通 ARM64 CI 继续测试 CPU 图形、真实合成和其他回归。
 
 ## 回归测试的专用驱动
 
