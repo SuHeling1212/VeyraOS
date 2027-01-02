@@ -29,6 +29,8 @@ with tempfile.TemporaryDirectory() as directory:
     inputs,queue=[image(json.loads(Path("modules",key+".json").read_text()))
                   for key in ["input","queue"]]
     assert check(0,inputs,queue)==[2,1]
+    amd=image(json.loads(Path("modules/amdgpu.json").read_text()))
+    assert check(0,amd)==[3]
     assert check(0,queue,inputs)==[2,1]
     check(1,inputs[:-1],queue)
     check(2,queue,queue)

@@ -151,3 +151,20 @@ static U vkCall(U id,U arg) {
     vkUnpin(VK_INPUT_PIN);
     return result;
 }
+// Bits 3 and 4 indicate an independent module match and a nonzero BAR0.
+// Neither bit grants MMIO access or implies a working GPU.
+static U vkAmdProbe(U p) {
+    if(!VK_INSTALLED || !vkPin(VK_AMD_PIN)) return 0;
+    U slot=vkFind(VK_GRAPH,3),result=0;
+    VkNode *n=VK_GRAPH->nodes+slot;
+    if(slot && n->ready && n->abi==3 && !n->count) {
+        __asm__ volatile("isb":::"memory");
+        U revision=((U (*)(U))n->entry[2])(p);
+        if(revision>=256 && revision<512) {
+            result=8|((revision&255)<<8);
+            if(((U (*)(U,U))n->entry[3])(p,0)) result|=16;
+        }
+    }
+    vkUnpin(VK_AMD_PIN);
+    return result;
+}

@@ -220,8 +220,10 @@ class Peripherals {
                 assert(tree.bind(reg.root(),devices,item.name(),item))
             }
         }
-        amdFound=false
-        if pcie!=0 { amdFound=native.amdCandidate(pcie)!=0 }
+        amdInfo=0
+        if pcie!=0 { amdInfo=native.amdCandidate(pcie) }
+        amdFound=amdInfo!=0
+        if amdInfo>=8 { io.println("AMDGPU VKM matched PCI identity, unbound") }
         if amdFound {
             io.println("PCI AMD 1002:73ff detected, unbound")
         }

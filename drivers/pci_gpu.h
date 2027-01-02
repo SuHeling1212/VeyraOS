@@ -13,6 +13,9 @@
 #define GPU_VERSION AT(W,GPU_CTRL+840)
 
 #include "pci.h"
+#ifdef VEYRA_VKM
+static U vkAmdProbe(U p);
+#endif
 U virel_u64_1_amdCandidate(U ecam) {
     if(ecam!=PCI_ECAM) return 0;
     for(U addr=PCI_ECAM;addr<0x40000000UL;addr+=BLOCK)
@@ -20,7 +23,11 @@ U virel_u64_1_amdCandidate(U ecam) {
     invalidate();
     U p=pciFind(ecam,0x73ff1002U,0xff0000,0x030000);
     if(!p) return 0;
-    return 1 | (pciInterruptCap(p,5)?2:0) | (pciInterruptCap(p,17)?4:0);
+    U extra=0;
+#ifdef VEYRA_VKM
+    extra=vkAmdProbe(p);
+#endif
+    return 1 | extra | (pciInterruptCap(p,5)?2:0) | (pciInterruptCap(p,17)?4:0);
 }
 static U pciGpuTransport(U ecam) {
     if(ecam!=PCI_ECAM) return 0;

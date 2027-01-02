@@ -13,6 +13,8 @@ sh build.sh
 sha256sum build/veyra.elf >build/kernel.sha
 sh modules/build.sh input
 sh modules/build.sh queue
+sh modules/build.sh amdgpu
+build/vkm-catalog build/amdgpu.vkm build/input.vkm build/queue.vkm
 build/vkm-catalog build/input.vkm build/queue.vkm
 cp build/input.vkm build/bad.vkm
 printf '\177' | dd of=build/bad.vkm bs=1 seek=8 conv=notrunc status=none

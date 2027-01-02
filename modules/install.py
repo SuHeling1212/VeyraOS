@@ -28,6 +28,8 @@ def package(spec, code, symbols):
         raise ValueError("input requires virtqueue")
     if module == 2 and (exports != ["bind", "post"] or dependencies):
         raise ValueError("invalid virtqueue contract")
+    if module == 3 and (exports != ["probe", "bar"] or dependencies):
+        raise ValueError("invalid AMD PCI probe contract")
     need = []
     ids = {module}
     for provider, minimum in dependencies:

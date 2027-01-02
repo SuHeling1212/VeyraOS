@@ -2,7 +2,7 @@
 set -eu
 cd "$(dirname "$0")/.."
 mkdir -p build
-for name in vkm-format vkm-pages pci gpu-accounting vkm-lifecycle vkm-catalog; do
+for name in vkm-amd vkm-format vkm-pages pci gpu-accounting vkm-lifecycle vkm-catalog; do
     cc -std=c11 -pthread -Wall -Wextra -Werror -O2 -fsanitize=undefined \
         -fno-sanitize-recover=undefined "tests/$name.c" -o "build/$name"
     if test "$name" != vkm-catalog; then "build/$name"; fi

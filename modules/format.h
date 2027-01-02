@@ -46,6 +46,7 @@ static int vkDecode(const volatile U *h,U bytes,U base,VkNode *n) {
             n->needs[i].id=id; n->needs[i].minimum=version;
         }
     }
+    if(n->id==3 && n->count) return 0;
     // Device-specific adapter expects queue functions as its first import.
     return n->id!=1 || (n->count && n->needs[0].id==2);
 }
