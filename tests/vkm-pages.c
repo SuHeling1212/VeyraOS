@@ -16,8 +16,9 @@ int main(void) {
     assert(offsets[0]==65536 && offsets[1]==69632);
     sizes[0]=VK_TEXT+257;
     assert(!vkLayout(1,sizes,offsets));
-    for(U i=0;i<4;i++) sizes[i]=VK_TEXT+256;
-    assert(!vkLayout(4,sizes,offsets));
+    for(U i=0;i<8;i++) sizes[i]=VK_TEXT+256;
+    assert(vkLayout(7,sizes,offsets)==471);
+    assert(!vkLayout(8,sizes,offsets));
     for(U i=0;i<18;i++) bits[0]|=1UL<<i;
     U seed=7;
     for(U trial=0;trial<10000;trial++) {

@@ -51,8 +51,9 @@ static U vkPrepare(void) {
     EXTENT_OWNER(0)=SPLIT;
     return 1;
 }
+#include "../modules/extents.h"
 static void vkProtect(U slot,U size,U flags) {
-    U code=VK_CODE(slot),leaf=VK_TABLE+8*((code-VK_STATE)>>12);
+    U code=VK_CODE(slot),leaf=vkLeaf(code);
     for(U i=0;i<size;i+=4096) WORD(leaf+(i>>12)*8)=0;
     invalidate();
     if(!flags) return;
@@ -76,7 +77,7 @@ static void vkClear(U slot) {
     vkProtect(slot,length,0x707UL|NX);
     for(U i=0;i<length;i+=8) WORD(VK_CODE(slot)+i)=0;
     // Keep the common RW+XN identity mapping after scrubbing.
-    freeRun(n->code,length/4096);
+    vkFreeCode(n->code,length/4096);
     VK_INUSE-=length/4096;
     for(U i=0;i<4;i++) n->entry[i]-=n->code;
     n->code=0;
@@ -91,9 +92,9 @@ static U vkInput(VkNode *n,U id,U arg) {
 static U vkStart(U slot) {
     VkNode *n=VK_GRAPH->nodes+slot;
     U length=(n->bytes+4095)&~4095UL;
-    U page=vkPageRun(&USED(0,0),length/4096);
-    if(page==512) { VK_OOM++; return 0; }
-    U code=POOL+page*4096,src=VK_IMAGE(slot)+n->header;
+    U code=vkAllocateCode(length/4096);
+    if(!code) { VK_OOM++; return 0; }
+    U src=VK_IMAGE(slot)+n->header;
     n->code=code;
     VK_INUSE+=length/4096;
     if(VK_INUSE>VK_PEAK) VK_PEAK=VK_INUSE;

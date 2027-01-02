@@ -16,14 +16,13 @@ static U vkPageRun(volatile U *bits,U pages) {
 }
 static U vkLayout(U count,const volatile U *sizes,volatile U *offsets) {
     if(!count || count>VK_MAX) return 0;
-    U cursor=16,code=0;
+    U cursor=16;
     for(U i=0;i<count;i++) {
         U size=sizes[i];
         if(size<=112 || size>VK_TEXT+256) return 0;
         offsets[i]=cursor*4096;
         cursor+=(size+4095)/4096;
-        code+=(size-112+4095)/4096;
-        if(cursor+code>512) return 0;
+        if(cursor>512) return 0;
     }
     return cursor;
 }

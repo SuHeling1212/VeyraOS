@@ -10,7 +10,7 @@ def prepare(directory, public_key, sources):
     if not 1 <= len(sources) <= 63:
         raise ValueError("expected 1..63 signed modules")
     args = ["-device", f"loader,addr=0x4560f000,data={len(sources)},data-len=8"]
-    cursor, code = 16, 0
+    cursor = 16
     for slot, source in enumerate(sources, 1):
         with open(source, "rb") as stream:
             data = stream.read(262401)
@@ -24,9 +24,8 @@ def prepare(directory, public_key, sources):
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
         addr = 0x45600000 + cursor * 4096
         cursor += (len(data)+4095)//4096
-        code += (len(data)-112+4095)//4096
-        if cursor+code > 512:
-            raise ValueError("VKM catalog exceeds shared extent")
+        if cursor > 512:
+            raise ValueError("VKM catalog exceeds staging extent")
         args.extend(["-device", f"loader,addr={0x4560f000+8*slot:#x},data={len(data)},data-len=8",
                      "-device", f"loader,file={snapshot},addr={addr:#x},force-raw=on"])
     return args
