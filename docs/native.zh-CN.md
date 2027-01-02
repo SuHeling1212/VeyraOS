@@ -6,7 +6,7 @@
 
 - kernel 负责对象、授权、调度、存储和系统调用。arch/arm64 负责启动、隔离、页和上下文。drivers 提供 VirtIO 和板级能力。
 - 根类名和第一个实例的路径都是点。具体启动类型仍为 Root，继承 System，最终继承点。权限检查对比注册表自己的唯一根实例。第二个 Root 实例、路径别名、继承关系均不能获取全局权限。
-- 旧 Terminal、求值 AST 和 280 至 283 服务已去掉。旧磁盘清单中的名字仅用于识别。EL0 间通用 ByteStream 和前台 UART 字节保留。所有应用均独立编译，普通构建不依赖 applications 或 sdk。自检任务 tasks/client.vir 仍随内核构建。
+- 旧 Terminal、求值 AST 和 280 至 283 服务已去掉。旧磁盘清单中的名字仅用于识别。EL0 间通用 ByteStream 和前台 UART 字节保留。所有应用均独立编译，普通构建不依赖 examples 或 sdk，也不链接自检程序。自检任务及其调度器位于 tests/selftest；只有显式测试构建才注入，run.sh 要求显式测试模式。旧启动自检创建的 Workspace、Clock、Network、UDP 路径以及 Docs.Note/Docs.Keep 不再由生产启动生成。已有对象盘的合法数据不删除。
 - Registry 根据实际持有者遍历后代。转移前检查祖先链。删除前保存注册表、绑定、普通引用和 ACL，成功提交后销毁身份。持久记录删除先等待异步写完成，移除后代的全部持久路径，再同步写图。提交失败恢复暂存状态。当前依赖 EL1 串行派发。全表扫描成本、空路径前缀清理、断电和最终刷盘返回失败时的恢复仍需专项测试。
 - Application 定义与 ImageRef 二进制分离。读取、修改可由 setApplicationAccess 分别授予，执行由 setExecute 控制。Process 是实例，Thread 是线程。源码无需安装。运行实例未退出时拒绝卸载。卸载删除定义和关联映像对象，保留磁盘槽位字节。
 
@@ -29,7 +29,7 @@ JDK 与交叉编译工具在构建宿主运行。QEMU 10.0.13 ARM64 virt、Corte
 | 测试 | 实测 |
 |---|---|
 | VEYRA_TEST_ARENA=1 ./build.sh 后运行 python3 tests/boot.py | 级联删除、显式保留、循环拒绝、第二个 Root 无特权、读写执行分离、旧控制命令无应答 |
-| ./build.sh 后运行 python3 tests/root.py | 64 个类，冷启动、副本修复、拒绝无效根 |
+| ./build.sh 后运行 python3 tests/root.py | 61 个生产类，冷启动、副本修复、拒绝无效根 |
 | python3 tests/graph.py | 后代及别名删除、重启、旧标签、精确分数、UTF-8、损坏快照回退 |
 | python3 tests/named_lifecycle.py | 四次启动，安装、双实例暂停恢复和停止、卸载、重启后空目录 |
 | tests 下的 launch_oom.py、retire_oom.py、exit_oom.py | 四核 320 MiB，实际分配失败、重试和退出回收，非内核堆页归零 |

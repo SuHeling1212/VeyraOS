@@ -1,6 +1,6 @@
 # VeyraOS ARM64
 
-Virel 编写的实验内核。默认构建仅启动 EL1 内核、自检和调度器。串口提供诊断以及明确授权的前台字节流。旧的特权交互命令已移除。
+Virel 编写的实验内核。默认构建仅启动 EL1 内核及调度器，不运行自检任务或用户应用。串口提供诊断以及明确授权的前台字节流。旧的特权交互命令已移除。
 
 - [当前架构、SDK、驱动和验收记录](docs/native.zh-CN.md)
 - [历史版本的命令和开发笔记](docs/history.md) 仅供旧盘迁移和测试移植参考。
@@ -10,7 +10,7 @@ Virel 编写的实验内核。默认构建仅启动 EL1 内核、自检和调度
 使用 JDK 21、aarch64-linux-gnu-gcc 和带 VirtIO 显示模块的 QEMU。相邻目录 repo 内使用 Virel 346fbcd 或显式设置 VIRELC。只在新建的测试盘上运行以下示例。
 
 ```sh
-./applications/build.sh
+./examples/inspector/build.sh
 export VEYRA_DISK="$(mktemp)"
 python3 tools/install.py "$VEYRA_DISK" 0 build/inspector.bin
 VEYRA_INIT_SLOT=0 VEYRA_INIT_GRAPHICS=1 VEYRA_INIT_INSPECTOR=1 ./build.sh

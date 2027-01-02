@@ -186,51 +186,6 @@ func convertData(reg,actor,oid,mode) {
     }
     return value
 }
-func checkData(reg,admin) {
-    for tag in ["Map","Array","Object"] {
-        sample=collection(tag,"")
-        assert(sample.defineField("0","string","文本"))
-        assert(sample.defineField("1","boolean","1"))
-        reg.adopt(sample)
-        packed=convertData(reg,admin,reg.id(sample),"binary")
-        unpacked=convertData(reg,admin,reg.id(packed),"record")
-        assert(unpacked.type()==tag and unpacked.storedType()==tag and readField(unpacked,"0")=="文本" and readField(unpacked,"1")=="true")
-        assert(reg.retire(admin,unpacked))
-        assert(reg.retire(admin,packed))
-        assert(reg.retire(admin,sample))
-    }
-    bytes=array.fill(256,0)
-    for (i=0;i<256;i++) { bytes[i]=i }
-    source=reg.adopt(new Binary("input",bytes))
-    invalid=false
-    try { convertData(reg,admin,reg.id(source),"utf8") } catch dataError { invalid=true }
-    assert(invalid)
-    denied=false
-    outsider=reg.create("observer")
-    try { convertData(reg,outsider,reg.id(source),"hex") } catch accessError { denied=true }
-    assert(denied)
-    assert(reg.retire(admin,outsider))
-    hex=convertData(reg,admin,reg.id(source),"hex")
-    result=convertData(reg,admin,reg.id(hex),"unhex")
-    copy=result.octets()
-    assert(#copy==256 and reg.id(source)!=reg.id(result))
-    for (j=0;j<256;j++) { assert(copy[j]==j) }
-    assert(reg.retire(admin,source))
-    assert(reg.retire(admin,hex))
-    assert(reg.retire(admin,result))
-    raw=new String("-123456789012345678901234567890/7")
-    reg.adopt(raw)
-    scalar=convertData(reg,admin,reg.id(raw),"number")
-    binary=convertData(reg,admin,reg.id(scalar),"binary")
-    restored=convertData(reg,admin,reg.id(binary),"number")
-    assert(readField(restored,"value")==readField(scalar,"value"))
-    assert(reg.retire(admin,restored))
-    assert(reg.retire(admin,binary))
-    assert(reg.retire(admin,scalar))
-    assert(reg.retire(admin,raw))
-    assert(exactScalar("-123456789012345678901234567890/7")== -123456789012345678901234567890/7)
-}
-
 // Read-only, detached metadata view. The registry checks the live actor
 // and target on every access; callers never receive a Policy or pointer.
 func metadataField(reg,actor,oid,field) {

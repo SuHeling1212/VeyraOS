@@ -10,7 +10,7 @@ with tempfile.TemporaryDirectory() as tmp:
     sock=tmp+"/monitor"
     env=dict(os.environ, VEYRA_DISK=str(disk), VEYRA_SERIAL_LOG=sock, VEYRA_DEVICES="1",
              VEYRA_CPUS="4", VEYRA_INIT_SLOT="0", VEYRA_INIT_GRAPHICS="1", VEYRA_INIT_INSPECTOR="1")
-    sp.run(["applications/build.sh"],check=True)
+    sp.run(["examples/inspector/build.sh"],check=True)
     sp.run(["python3","tools/install.py",disk,"0","build/inspector.bin"],check=True)
     sp.run(["./build.sh"],env=env,check=True)
     with sp.Popen(["./run.sh"],env=env,stdin=sp.PIPE,stdout=sp.PIPE) as vm:

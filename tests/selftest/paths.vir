@@ -1,0 +1,31 @@
+workspace=registry.create("Workspace")
+assert(tree.bind(root,root,"Workspace",workspace))
+assert(tree.bind(root,workspace,"Output",screen))
+assert(not tree.bind(root,workspace,"Output",screen))
+assert(tree.lookup(root,"Workspace.Output")==screen)
+assert(not tree.lookup(alice,"Workspace.Output").exists())
+assert(tree.bind(root,workspace,"Alias",screen))
+assert(tree.unlink(root,workspace,"Alias"))
+assert(not tree.lookup(root,"Workspace.Alias").exists())
+assert(tree.lookup(root,"Workspace.Output")==screen)
+io.println("K10 paths")
+worker=registry.create("worker")
+doc=registry.create("record")
+assert(registry.policy(doc).transfer(root,worker))
+assert(out.set(root,worker,2))
+assert(registry.retire(root,worker))
+assert(not doc.exists())
+assert(not out.allows(worker,1))
+assert(not out.allows(registry.create("worker"),1))
+io.println("K11 independent lifetime")
+io.println("K12 object RPC")
+class Note {
+    title=""
+    amount=0
+    enabled=false
+    init(title) {
+        this.title=title
+        this.amount=2 ** 100 / 3
+        this.enabled=true
+    }
+}

@@ -1,0 +1,2 @@
+    assert(tree.bind(root,root,"UDP",udpNode))
+    assert(tree.bind(root,root,"Network",netNode))

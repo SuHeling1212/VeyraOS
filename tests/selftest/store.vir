@@ -1,0 +1,12 @@
+    if not Workspace.has("Docs.Note") {
+        saved=new Note("维瑞尔") at Workspace.Docs.Note
+        io.println("created")
+    } else { io.println("restored") }
+    note=Workspace.load("Docs.Note",new Note(""))
+    assert(note.title=="维瑞尔" and note.amount==2 ** 100 / 3 and note.enabled)
+    io.println("K14 at")
+    if not Workspace.has("Docs.Keep") {
+        keep=new Note("keep") at Workspace.Docs.Keep
+        io.println("checkpoint")
+    } else { io.println("stable") }
+    assert(Workspace.load("Docs.Keep",new Note("")).title=="keep")

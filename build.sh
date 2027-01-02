@@ -9,8 +9,24 @@ el1_heap=${VEYRA_EL1_HEAP:-1}
 case "$el1_heap" in 0|1) ;; *) echo "expected VEYRA_EL1_HEAP=0 or 1" >&2; exit 2;; esac
 case "$ram" in *[!0-9]*|0*) exit 2;; esac
 test "$ram" -ge 320 && test "$ram" -le 1024 && test $((ram%2)) = 0 || exit 2
-"${VIRELC:-../repo/virelc}" --target arm64-el0 tasks/client.vir -o build/probe.bin
-aarch64-linux-gnu-gcc -DVEYRA_RAM_MIB="$ram" -c arch/arm64/enter.S -o build/enter.o
+# Only the suite's explicit boot fixture builds contain the diagnostic EL0 image.
+boot_selftest=0
+for enabled in "${VEYRA_TEST_BOOT:-0}" "${VEYRA_TEST_FIXTURE:-0}" "${VEYRA_TEST_ARENA:-0}" "${VEYRA_TEST_SMP:-0}" "${VEYRA_TEST_GC:-0}" "${VEYRA_PRESSURE:-0}" "${VEYRA_TEST_KERNEL_HEAP:-0}"; do
+    if test "$enabled" = 1; then boot_selftest=1; fi
+done
+boot_source=kernel/main.vir
+probe_flag=
+if test "$boot_selftest" = 1; then
+    mkdir -p build/check
+    cp kernel/*.vir build/check/
+    python3 tools/test_boot.py build/check/selftest_entry.vir
+    boot_source=build/check/selftest_entry.vir
+    "${VIRELC:-../repo/virelc}" --target arm64-el0 tests/selftest/client.vir -o build/probe.bin
+    probe_flag=-DVEYRA_BOOT_SELFTEST
+else
+    rm -f build/probe.bin build/check/selftest_entry.vir build/check/selftest_scheduler.vir build/check/selftest_data.vir
+fi
+aarch64-linux-gnu-gcc ${probe_flag:-} -DVEYRA_RAM_MIB="$ram" -c arch/arm64/enter.S -o build/enter.o
 aarch64-linux-gnu-gcc -DVEYRA_RAM_MIB="$ram" -c arch/arm64/boot.S -o build/boot.o
 pressure_flag=
 if test "${VEYRA_PRESSURE:-0}" = 1; then pressure_flag=-DTEST_PRESSURE; fi
@@ -23,17 +39,17 @@ if test "${VEYRA_TEST_GRAPH_DELETE:-0}" != 0; then graphdelete_flag=-DTEST_GRAPH
 surface_flag=
 if test "${VEYRA_TEST_SURFACE:-0}" = 1; then surface_flag=-DTEST_SURFACE; fi
 aarch64-linux-gnu-gcc ${graphdelete_flag:-} ${surface_flag:-} ${reserve_flag:-} ${heap_flag:-} ${pressure_flag:-} -DVEYRA_RAM_MIB="$ram" -c -O2 -ffreestanding -mgeneral-regs-only -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector drivers/virt.c -o build/virt.o
-entry=kernel/main.vir
+entry=$boot_source
 if test "${VEYRA_PRESSURE:-0}" = 1; then
     mkdir -p build/check
     cp kernel/*.vir build/check/
-    sed '/io.println("K2 page isolation")/r tests/pressure.vir' kernel/main.vir >build/check/main.vir
+    sed '/io.println("K2 page isolation")/r tests/pressure.vir' "$boot_source" >build/check/main.vir
     entry=build/check/main.vir
 fi
 if test "${VEYRA_TEST_KERNEL_HEAP:-0}" = 1; then
     mkdir -p build/check
     cp kernel/*.vir build/check/
-    sed -e '/assert(native.earlyInit()==1)/r tests/kernelheap_probe.vir' -e '/io.println("K15 recovery")/r tests/kernelheap.vir' kernel/main.vir >build/check/main.vir
+    sed -e '/assert(native.earlyInit()==1)/r tests/kernelheap_probe.vir' -e '/io.println("K15 recovery")/r tests/kernelheap.vir' "$boot_source" >build/check/main.vir
     entry=build/check/main.vir
 fi
 if test "${VEYRA_TEST_LAUNCH_OOM:-0}" = 1; then
@@ -41,7 +57,7 @@ if test "${VEYRA_TEST_LAUNCH_OOM:-0}" = 1; then
     mkdir -p build/check
     cp kernel/*.vir build/check/
     python3 tests/launch_oom_inject.py build/check/loader.vir
-    sed '/assert(tree.relative(root,hardware,"serial")==screen)/r tests/launch_oom.vir' kernel/main.vir >build/check/main.vir
+    sed '/assert(tree.relative(root,hardware,"serial")==screen)/r tests/launch_oom.vir' "$boot_source" >build/check/main.vir
     entry=build/check/main.vir
 fi
 if test "${VEYRA_TEST_RETIRE_OOM:-0}" = 1; then
@@ -49,7 +65,7 @@ if test "${VEYRA_TEST_RETIRE_OOM:-0}" = 1; then
     mkdir -p build/check
     cp kernel/*.vir build/check/
     python3 tests/retire_oom_inject.py build/check/objects.vir
-    sed '/assert(tree.relative(root,hardware,"serial")==screen)/r tests/retire_oom.vir' kernel/main.vir >build/check/main.vir
+    sed '/assert(tree.relative(root,hardware,"serial")==screen)/r tests/retire_oom.vir' "$boot_source" >build/check/main.vir
     entry=build/check/main.vir
 fi
 if test "${VEYRA_TEST_EXIT_OOM:-0}" = 1; then
@@ -57,25 +73,25 @@ if test "${VEYRA_TEST_EXIT_OOM:-0}" = 1; then
     mkdir -p build/check
     cp kernel/*.vir build/check/
     python3 tests/exit_oom_inject.py build/check/loader.vir
-    sed '/assert(tree.relative(root,hardware,"serial")==screen)/r tests/exit_sequence.vir' kernel/main.vir >build/check/main.vir
+    sed '/assert(tree.relative(root,hardware,"serial")==screen)/r tests/exit_sequence.vir' "$boot_source" >build/check/main.vir
     entry=build/check/main.vir
 fi
 if test "${VEYRA_TEST_ASYNC_DISPATCH:-0}" = 1; then
     mkdir -p build/check
     cp kernel/*.vir build/check/
-    sed -e '/^initialFocus=false/a overlapSeen=false' -e '/jobs.tick(registry,devices,console,screen,Persistent,byte<0)/a\    if not overlapSeen and native.overlapRefills()>0 { overlapSeen=true; io.println("async refill observed") }' kernel/main.vir >build/check/main.vir
+    sed -e '/^initialFocus=false/a overlapSeen=false' -e '/jobs.tick(registry,devices,console,screen,Persistent,byte<0)/a\    if not overlapSeen and native.overlapRefills()>0 { overlapSeen=true; io.println("async refill observed") }' "$boot_source" >build/check/main.vir
     entry=build/check/main.vir
 fi
 if test "${VEYRA_TEST_SURFACE:-0}" = 1; then
     mkdir -p build/check
     cp kernel/*.vir build/check/
-    sed '/^mountClasses(registry,tree,classes,bootstrap.manifest())/a\    assert(native.surfaceSelfTest()==1); io.println("surface native passed")' kernel/main.vir >build/check/main.vir
+    sed '/^mountClasses(registry,tree,classes,bootstrap.manifest())/a\    assert(native.surfaceSelfTest()==1); io.println("surface native passed")' "$boot_source" >build/check/main.vir
     entry=build/check/main.vir
 fi
 if test "${VEYRA_TEST_GC:-0}" = 1; then
     mkdir -p build/check
     cp kernel/*.vir build/check/
-    sed "/io.println(\"K15 recovery\")/r tests/gc.vir" kernel/main.vir >build/check/main.vir
+    sed "/io.println(\"K15 recovery\")/r tests/gc.vir" "$boot_source" >build/check/main.vir
     entry=build/check/main.vir
 fi
 if test "${VEYRA_TEST_GRAPH_DELETE:-0}" != 0; then
@@ -83,31 +99,31 @@ if test "${VEYRA_TEST_GRAPH_DELETE:-0}" != 0; then
     cp kernel/*.vir build/check/
     case "$VEYRA_TEST_GRAPH_DELETE" in 1|2|3|4) ;; *) exit 2;; esac
     sed -e "s/CASE_STAGE/$VEYRA_TEST_GRAPH_DELETE/g" tests/graph_delete.vir >build/check/graph_delete.vir
-    sed '/io.println("K15 recovery")/r build/check/graph_delete.vir' kernel/main.vir >build/check/main.vir
+    sed '/io.println("K15 recovery")/r build/check/graph_delete.vir' "$boot_source" >build/check/main.vir
     entry=build/check/main.vir
 fi
 if test "${VEYRA_TEST_GRAPH:-0}" = 1; then
     mkdir -p build/check
     cp kernel/*.vir build/check/
-    sed "/io.println(\"K15 recovery\")/r tests/graph.vir" kernel/main.vir >build/check/main.vir
+    sed "/io.println(\"K15 recovery\")/r tests/graph.vir" "$boot_source" >build/check/main.vir
     entry=build/check/main.vir
 fi
 if test "${VEYRA_TEST_ARENA:-0}" = 1; then
     mkdir -p build/check
     cp kernel/*.vir build/check/
-    sed -e "/io.println(\"K2 page isolation\")/r tests/arena.vir" -e "/io.println(\"K3 object registry\")/r tests/registry.vir" kernel/main.vir >build/check/main.vir
+    sed -e "/io.println(\"K2 page isolation\")/r tests/arena.vir" -e "/io.println(\"K3 object registry\")/r tests/registry.vir" "$boot_source" >build/check/main.vir
     entry=build/check/main.vir
 fi
 if test "${VEYRA_TEST_SMP:-0}" = 1; then
     mkdir -p build/check
     cp kernel/*.vir build/check/
-    sed '/io.println("K2 page isolation")/r tests/cores.vir' kernel/main.vir >build/check/main.vir
+    sed '/io.println("K2 page isolation")/r tests/cores.vir' "$boot_source" >build/check/main.vir
     entry=build/check/main.vir
 fi
 if test "${VEYRA_TEST_PANIC:-0}" = 1; then
     mkdir -p build/check
     cp kernel/*.vir build/check/
-    sed '/assert(native.boardInit/a native.testFault()' kernel/main.vir >build/check/main.vir
+    sed '/assert(native.boardInit/a native.testFault()' "$boot_source" >build/check/main.vir
     entry=build/check/main.vir
     aarch64-linux-gnu-gcc -c tests/panic.S -o build/panic.o
     aarch64-linux-gnu-objcopy -O binary -j .text build/panic.o build/panic.bin
@@ -136,3 +152,4 @@ if test "$el1_heap" = 1; then set -- "$@" --kernel-heap on; fi
 "${VIRELC:-../repo/virelc}" "$@"
 echo "$ram" >build/ram-mib
 printf "%s\n" "${VEYRA_TEST_FIXTURE:-0}" >build/test-fixture
+printf "%s\n" "$boot_selftest" >build/test-selfboot

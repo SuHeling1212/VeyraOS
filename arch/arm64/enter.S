@@ -238,6 +238,7 @@ virel_i64_2_resume:
     eret
 .size virel_i64_2_resume,.-virel_i64_2_resume
 
+ #ifdef VEYRA_BOOT_SELFTEST
 // Copy the self-test image into the private code extent, never map kernel text to EL0.
 .global virel_u64_1_stageProbe
 .type virel_u64_1_stageProbe,%function
@@ -260,6 +261,7 @@ virel_u64_1_stageProbe:
 .Lpayload:
 .incbin "build/probe.bin"
 .Lend:
+#endif
 
 // QEMU virt PSCI. Secondary cores receive EL1 work descriptors for
 // disjoint physical ranges or isolated EL0 contexts.

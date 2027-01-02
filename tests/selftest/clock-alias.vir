@@ -1,0 +1,2 @@
+    assert(tree.bind(root,root,"Clock",clockNode))
+    assert(devices.wallTime(alice)==0)
