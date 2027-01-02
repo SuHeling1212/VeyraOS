@@ -1,3 +1,4 @@
+#include "../modules/format.h"
 // One EL1 slot for the trusted boot loader. The entire extent is excluded
 // from POOL. No EL0 address, disk object or caller-selected entry point.
 #define VK_STATE 0x45600000UL
@@ -42,16 +43,10 @@ static void vkClear(void) {
 }
 static U vkLoad(void) {
     if(!vkClaim(0,VK_BUSY)) return 0;
-    U size=WORD(VK_IMAGE+40),seen=0;
-    if(WORD(VK_IMAGE)!=0x314d4b56 || WORD(VK_IMAGE+8)!=1 ||
-       WORD(VK_IMAGE+16)!=183 || WORD(VK_IMAGE+24)!=1 ||
-       WORD(VK_IMAGE+32)!=1 || !size || size>4096 || size%4) goto fail;
-    for(U i=0;i<4;i++) {
-        U id=WORD(VK_IMAGE+48+i*16),off=WORD(VK_IMAGE+56+i*16);
-        if(!id || id>4 || off>=size || off%4 || (seen&(1UL<<id))) goto fail;
-        seen|=1UL<<id;
-        VK_ENTRY(id)=VK_CODE+off;
-    }
+    U entries[4];
+    if(!vkResolve((volatile U *)VK_IMAGE,WORD(VK_IMAGE-8),VK_CODE,entries)) goto fail;
+    U size=WORD(VK_IMAGE+40);
+    for(U i=0;i<4;i++) VK_ENTRY(i+1)=entries[i];
     for(U i=0;i<size;i+=4) AT(W,VK_CODE+i)=AT(W,VK_IMAGE+112+i);
     U ctr;
     __asm__ volatile("mrs %0,ctr_el0":"=r"(ctr));

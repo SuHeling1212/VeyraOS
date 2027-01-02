@@ -1,8 +1,10 @@
 #!/bin/sh
 set -eu
-# Use a disposable checkout.
-sed -i 's|// VKM test cycle|assert(native.moduleCycle()==1)\nio.println("VKM rebound")|' kernel/main.vir
+export VEYRA_VKM_TEST=1
 export VEYRA_VKM=1 VEYRA_DEVICES=1 VEYRA_DISKLESS=1
+mkdir -p build
+cc -Wall -Werror tests/vkm-format.c -o build/vkm-format
+build/vkm-format
 sh build.sh
 sha256sum build/veyra.elf >build/kernel.sha
 sh modules/build.sh

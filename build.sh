@@ -2,6 +2,8 @@
 set -eu
 cd "$(dirname "$0")"
 mkdir -p build
+vkm_flag=
+if test "${VEYRA_VKM:-0}" = 1; then vkm_flag="-DVEYRA_VKM -mno-outline-atomics"; fi
 ram=${VEYRA_RAM_MIB:-512}
 # Both modes pass the complete acceptance matrix; automatic physical page
 # management is the default, with the fixed legacy heap available explicitly.
@@ -30,8 +32,6 @@ aarch64-linux-gnu-gcc $vkm_flag ${probe_flag:-} -DVEYRA_RAM_MIB="$ram" -c arch/a
 aarch64-linux-gnu-gcc $vkm_flag -DVEYRA_RAM_MIB="$ram" -c arch/arm64/boot.S -o build/boot.o
 pressure_flag=
 if test "${VEYRA_PRESSURE:-0}" = 1; then pressure_flag=-DTEST_PRESSURE; fi
-vkm_flag=
-if test "${VEYRA_VKM:-0}" = 1; then vkm_flag="-DVEYRA_VKM -mno-outline-atomics"; fi
 heap_flag=
 if test "$el1_heap" = 1; then heap_flag=-DVEYRA_EL1_HEAP; fi
 reserve_flag=
@@ -42,6 +42,13 @@ surface_flag=
 if test "${VEYRA_TEST_SURFACE:-0}" = 1; then surface_flag=-DTEST_SURFACE; fi
 aarch64-linux-gnu-gcc $vkm_flag ${graphdelete_flag:-} ${surface_flag:-} ${reserve_flag:-} ${heap_flag:-} ${pressure_flag:-} -DVEYRA_RAM_MIB="$ram" -c -O2 -ffreestanding -mgeneral-regs-only -fno-asynchronous-unwind-tables -fno-unwind-tables -fno-stack-protector drivers/virt.c -o build/virt.o
 entry=$boot_source
+if test "${VEYRA_VKM_TEST:-0}" = 1; then
+    test "${VEYRA_VKM:-0}" = 1 && test "$entry" = kernel/main.vir || exit 2
+    mkdir -p build/check
+    cp kernel/*.vir build/check/
+    sed -i 's|// VKM test cycle|if moduleStatus==1 { assert(native.moduleCycle()==1); io.println("VKM rebound") }|' build/check/main.vir
+    entry=build/check/main.vir
+fi
 if test "${VEYRA_PRESSURE:-0}" = 1; then
     mkdir -p build/check
     cp kernel/*.vir build/check/

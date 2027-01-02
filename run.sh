@@ -59,7 +59,8 @@ fi
 if [ "$(cat build/vkm-enabled 2>/dev/null || true)" = 1 ]; then
     image=${VEYRA_TRUSTED_INPUT:-build/input.vkm}
     test -s "$image" && test "$(wc -c <"$image")" -le 4208 || exit 2
-    set -- "$@" -device "loader,file=$image,addr=0x45610000,force-raw=on"
+    size=$(wc -c <"$image")
+    set -- "$@" -device "loader,addr=0x4560fff8,data=$size,data-len=8" -device "loader,file=$image,addr=0x45610000,force-raw=on"
 fi
 serial=stdio
 if [ -n "${VEYRA_SERIAL_LOG:-}" ]; then
