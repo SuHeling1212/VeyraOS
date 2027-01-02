@@ -63,7 +63,7 @@ class Graph {
             names=array.append(names,prefix)
         }
         admin=this.registry.root()
-        if not this.tree.unlink(admin,chain[#parts-1],parts[#parts-1]) { return false }
+        if this.entry(path).exists() and not this.tree.unlink(admin,chain[#parts-1],parts[#parts-1]) { return false }
         depth=#parts-1
         while depth>0 {
             for other in this.roots {
@@ -184,7 +184,7 @@ class Graph {
             for (j=0;j<n;j++) { item.link(this.ref(number(input.get()))) }
             policy=this.registry.policy(item)
             owner=this.ref(number(input.get()))
-            if owner!=admin { assert(policy.transfer(admin,owner)) }
+            if owner!=admin and owner!=item and not policy.transfer(admin,owner) { throw "invalid ownership cycle" }
             m=number(input.get())
             for (k=0;k<m;k++) {
                 actor=this.ref(number(input.get()))
@@ -251,16 +251,28 @@ class Graph {
     }
     func removeRecord(path,target) {
         if not dataType(target.type()) or this.entry(path)!=target { return false }
-        oldSlot=this.roots[path]
-        if not this.unlink(path) { return false }
-        try { this.checkpoint() } catch failure {
-            this.roots[path]=oldSlot
-            this.mountPath(path,target)
+        // Settle prior async I/O before changing visibility. No other
+        // syscall may observe the staged deletion on the EL1 dispatcher.
+        while this.poll() {}
+        previous=this.roots
+        version=this.epoch.version
+        transaction=this.registry.prepareRetire(this.registry.root(),target)
+        if not transaction.exists() { return false }
+        try {
+            for name in previous {
+                if array.contains(transaction.victims,this.objects[previous[name]-1]) {
+                    this.roots=map.remove(this.roots,name)
+                }
+            }
+            this.epoch.touch()
+            this.checkpoint()
+        } catch failure {
+            this.roots=previous
+            transaction.rollback(this.registry)
+            this.epoch.version=version
             return false
         }
-        if not array.contains(this.objects,target) {
-            assert(this.registry.retire(this.registry.root(),target))
-        }
+        transaction.commit()
         return true
     }
     func checkpoint() {

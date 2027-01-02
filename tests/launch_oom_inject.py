@@ -21,4 +21,5 @@ add('            registry.adopt(j)', '            this.launchOOM(2)')
 add('            assert(screenPolicy.set(registry.root(),j,2))', '            this.launchOOM(3)')
 add('        nextThreads=array.append(this.threads,t)', '''        if t.parent==0 { this.launchOOM(4) }
         else { this.launchOOM(5) }''')
+add('        if notice==1 { io.println(this.exitMessage) }','        if notice==1 { io.println(native.poolUsed()-native.kernelHeapPages()) }')
 loader.write_text(s)

@@ -9,7 +9,11 @@ if [ "${VEYRA_DISKLESS:-0}" != 1 ]; then
     set -- -drive "if=none,file=$disk,format=raw,id=objects" -device virtio-blk-device,drive=objects
 fi
 if [ "${VEYRA_DEVICES:-0}" = 1 ]; then
-    set -- "$@" -device virtio-keyboard-device -device virtio-mouse-device -device virtio-gpu-device
+    gpu=virtio-gpu-device
+    if [ "${VEYRA_VENUS:-0}" = 1 ]; then
+        gpu=virtio-gpu-gl-device,blob=true,venus=true,hostmem=128M
+    fi
+    set -- "$@" -device virtio-keyboard-device -device virtio-mouse-device -device "$gpu"
 fi
 cpus=${VEYRA_CPUS:-1}
 case "$cpus" in 1|2|3|4) ;; *) echo "expected 1..4 CPUs" >&2; exit 2;; esac
@@ -19,7 +23,7 @@ dtb=${VEYRA_DTB:-build/virt-$cpus-${VEYRA_DEVICES:-0}.dtb}
 if [ -z "${VEYRA_DTB:-}" ]; then
     tmp=$(mktemp build/dtb.XXXXXX)
     trap 'rm -f "$tmp"' EXIT
-    qemu-system-aarch64 -machine "virt,gic-version=3,dumpdtb=$tmp" -cpu cortex-a57 -m "${ram}M" -smp "$cpus" -global virtio-mmio.force-legacy=false "$@" -nodefaults -display none -serial null -monitor none
+    qemu-system-aarch64 -machine "virt,gic-version=3,dumpdtb=$tmp" -cpu cortex-a57 -m "${ram}M" -smp "$cpus" -global virtio-mmio.force-legacy=false "$@" -nodefaults -display "${VEYRA_DISPLAY:-none}" -serial null -monitor none
     mv "$tmp" "$dtb"
     trap - EXIT
 fi
@@ -31,4 +35,9 @@ fi
 if [ -n "${VEYRA_QMP:-}" ]; then
     set -- "$@" -qmp "unix:$VEYRA_QMP,server=on,wait=off"
 fi
-exec qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a57 -m "${ram}M" -smp "$cpus" -global virtio-mmio.force-legacy=false "$@" -nodefaults -display "${VEYRA_DISPLAY:-none}" -serial stdio -monitor none -device "loader,file=$dtb,addr=0x45200000,force-raw=on" -kernel build/veyra.elf
+serial=stdio
+if [ -n "${VEYRA_SERIAL_LOG:-}" ]; then
+    serial="file:$VEYRA_SERIAL_LOG"
+    set -- "$@" -qmp stdio
+fi
+exec qemu-system-aarch64 -machine virt,gic-version=3 -cpu cortex-a57 -m "${ram}M" -smp "$cpus" -global virtio-mmio.force-legacy=false "$@" -nodefaults -display "${VEYRA_DISPLAY:-none}" -serial "$serial" -monitor none -device "loader,file=$dtb,addr=0x45200000,force-raw=on" -kernel build/veyra.elf

@@ -1,3 +1,4 @@
+import "integer.vir"
 import "store.vir"
 import "objects.vir"
 import "schema.vir"

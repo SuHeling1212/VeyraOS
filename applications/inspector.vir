@@ -1,0 +1,114 @@
+import "graphics.vir"
+import "ui.vir"
+import "devices.vir"
+import "objects.vir"
+
+canvas=new graphics.Surface(400,256)
+if devices.displaySize()!=400*65536+256 { throw "display lease unavailable" }
+font=new ui.Font()
+path=[1]
+selected=0
+pointerX=32
+pointerY=40
+offset=0
+refresh=true
+dirty=true
+ids=[1]
+labels=["."]
+while true {
+    if refresh {
+        parent=path[#path-1]
+        ids=[parent]
+        labels=["."]
+        if #path>1 { labels=[".."] }
+        for (i=0;true;i++) {
+            edge=objects.child(parent,i)
+            if edge=="" { break }
+            parts=string.split(edge,".")
+            ids=array.append(ids,number(parts[0]))
+            labels=array.append(labels,parts[1])
+        }
+        selected=0
+        offset=0
+        refresh=false
+        dirty=true
+    }
+    if dirty {
+        if selected<0 { selected=0 }
+        if selected>=#ids { selected=#ids-1 }
+        if selected<offset { offset=selected }
+        if selected>=offset+14 { offset=selected-13 }
+        canvas.fill(1317151)
+        canvas.rect(0,0,400,24,2436409)
+        canvas.rect(0,24,173,211,1778730)
+        font.draw(canvas,10,9,"VEYRA   -   OBJECTS",15792383)
+        font.draw(canvas,185,9,"METADATA",8305617)
+        for (row=0;row<14 and row+offset<#ids;row++) {
+            index=offset+row
+            y=30+row*14
+            if index==selected { canvas.rect(4,y-3,165,13,2774368) }
+            label=labels[index]
+            if #label>23 { label=string.slice(label,0,23) }
+            font.draw(canvas,12,y,label,15792383)
+        }
+        id=ids[selected]
+        font.draw(canvas,185,37,"OID   "+string(id),8305617)
+        fields=["TYPE","NAME","REVISION","ACCESS","PERSISTENT"]
+        for (i=0;i<5;i++) {
+            font.draw(canvas,185,58+i*34,fields[i],9346485)
+            font.draw(canvas,185,70+i*34,objects.field(id,i),15792383)
+        }
+        font.draw(canvas,10,242,"ENTER OPEN   BACKSPACE UP   ESC CLOSE",9346485)
+        canvas.rect(pointerX,pointerY,2,9,16777215)
+        canvas.rect(pointerX,pointerY,7,2,16777215)
+        if pointerX+7<canvas.width() and pointerY+8<canvas.height() {
+            canvas.line(pointerX,pointerY,pointerX+7,pointerY+8,16777215)
+        }
+        assert(canvas.present())
+        dirty=false
+    }
+    key=devices.keyboard()
+    mouse=devices.mouse()
+    open=false
+    back=false
+    if graphics.eventType(key)==1 and graphics.eventValue(key)>0 {
+        code=graphics.eventCode(key)
+        if code==1 { break }
+        if code==108 { selected++ }
+        if code==103 { selected-- }
+        if code==28 { open=true }
+        if code==14 { back=true }
+        if code==63 { refresh=true }
+        dirty=true
+    }
+    if graphics.eventType(mouse)==2 {
+        axis=graphics.eventCode(mouse)
+        delta=graphics.eventValue(mouse)
+        if axis==0 { pointerX+=delta }
+        if axis==1 { pointerY+=delta }
+        if axis==8 { selected-=delta }
+        if pointerX<0 { pointerX=0 }
+        if pointerX>399 { pointerX=399 }
+        if pointerY<0 { pointerY=0 }
+        if pointerY>255 { pointerY=255 }
+        dirty=true
+    }
+    if graphics.eventType(mouse)==1 and graphics.eventCode(mouse)==272 and graphics.eventValue(mouse)==1 and pointerX<173 and pointerY>=27 and pointerY<223 {
+        hit=offset+math.floor((pointerY-27)/14)
+        if hit<#ids {
+            open=hit==selected
+            selected=hit
+            dirty=true
+        }
+    }
+    if open and selected>0 and selected<#ids {
+        path=array.append(path,ids[selected])
+        refresh=true
+    }
+    if (back or (open and selected==0)) and #path>1 {
+        path=array.remove(path,#path-1)
+        refresh=true
+    }
+    CPU.invoke(1001)
+}
+assert(canvas.close())

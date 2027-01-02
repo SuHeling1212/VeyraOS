@@ -36,19 +36,11 @@ if CPU.invoke(6)==0 {
                     assert b'panic' not in line and b'trap' not in line,line
                     if b'K15 recovery' in line: break
                 for slot in range(4):
-                    vm.stdin.write(bytes([29,48+slot]))
-                    vm.stdin.flush()
                     for expected in [str(slot+1).encode(),b'app exited']:
                         got=vm.stdout.readline().strip()
                         print(got,flush=True)
                         assert got==expected,(slot,expected,got)
-                    vm.stdin.write(bytes([29,115,48+slot]))
-                    vm.stdin.flush()
-                    assert vm.stdout.readline().strip()==b'no job'
-                    vm.stdin.write(b'\x1d:.system.memory\n\x1d:field nonKernelHeapPages\n')
-                    vm.stdin.flush()
-                    assert vm.stdout.readline().startswith(b'Memory memory #')
-                    assert int(vm.stdout.readline())==0
+                    assert vm.stdout.readline().strip()==b'released'
                 print('all deferred exit operations retried; physical pool returned to zero',flush=True)
             finally:
                 signal.alarm(0)

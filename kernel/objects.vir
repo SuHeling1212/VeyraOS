@@ -21,6 +21,7 @@ class RegistryKey {
 class . {
     private domain=null(RegistryKey)
     private runtimeId=0
+    ownershipParent=null(.)
     private targets=array.empty(.)
     func registerAt(key,oid) {
         assert(not this.domain.exists() and oid>0)
@@ -160,6 +161,15 @@ class . {
         this.payload=text; this.changed() }
     func restoreCount(value) { this.counter=value; this.changed() }
     func links() { return this.children }
+    func restoreLinks(edges) { this.children=edges }
+    func removeLinks(victims) {
+        for (i=#this.children-1;i>=0;i--) {
+            if array.contains(victims,this.children[i]) {
+                this.children=array.remove(this.children,i)
+                this.changed()
+            }
+        }
+    }
     private label=""
     private counter=0
     public func count() { return this.counter }
@@ -225,6 +235,7 @@ class Policy {
         for grant in this.grants {
             if grant.actor==actor {
                 if required==4 { return grant.execute }
+                if grant.level== -1 { return required==2 }
                 return grant.level>=required
             }
         }
@@ -241,10 +252,22 @@ class Policy {
             }
         }
     }
+    func setApplicationAccess(by,actor,read,write) {
+        if this.target.type()!="Application" { return false }
+        // Private -1 encodes write-only without changing the on-disk levels
+        // of ordinary objects. Execution stays on a separate capability.
+        if read and write { return this.setLevel(by,actor,2) }
+        if read { return this.setLevel(by,actor,1) }
+        if write { return this.setLevel(by,actor,-1) }
+        return this.setLevel(by,actor,0)
+    }
     func set(by,actor,level) {
+        if level!=0 and level!=1 and level!=2 { return false }
+        return this.setLevel(by,actor,level)
+    }
+    private func setLevel(by,actor,level) {
         if not this.allows(by,3) or not actor.exists() or actor==this.owner { return false }
         if not this.target.sameRegistry(actor) { return false }
-        if level!=0 and level!=1 and level!=2 { return false }
         if level==0 {
             for grant in this.grants {
                 if grant.actor==actor and grant.execute {
@@ -294,12 +317,9 @@ class Policy {
         return true
     }
     // Registry retirement only. The dying actor's entire list is discarded.
-    func detach(actor,successor) {
-        if this.owner==actor {
-            this.removeGrant(successor,false)
-            this.owner=successor
-            this.target.changed()
-        } else { this.removeGrant(actor,true) }
+    func detach(actor) {
+        assert(this.owner!=actor)
+        this.removeGrant(actor,true)
     }
     func releaseTarget() {
         this.owner.forgetTarget(this.target)
@@ -325,11 +345,31 @@ class Policy {
         // A transient principal cannot be an owner in a durable snapshot.
         if this.target.persistentActor() and not actor.persistentActor() { return false }
         if not this.allows(by,3) or actor==this.owner or not this.target.sameRegistry(actor) { return false }
-        this.removeGrant(actor,false)
-        this.owner.forgetTarget(this.target)
-        this.owner=actor
-        actor.rememberTarget(this.target)
-        this.target.changed()
+        ancestor=null(.)
+        ancestor=actor
+        while ancestor.exists() {
+            if ancestor==this.target { return false }
+            ancestor=ancestor.ownershipParent
+        }
+        previous=this.owner
+        fromEdges=previous.related()
+        toEdges=actor.related()
+        saved=new RetireSnapshot(this.target,this)
+        oldParent=this.target.ownershipParent
+        try {
+            this.removeGrant(actor,false)
+            previous.forgetTarget(this.target)
+            this.owner=actor
+            this.target.ownershipParent=actor
+            actor.rememberTarget(this.target)
+            this.target.changed()
+        } catch failure {
+            previous.restoreLaunchState(fromEdges,previous.modified(),previous.revision())
+            actor.restoreLaunchState(toEdges,actor.modified(),actor.revision())
+            this.target.ownershipParent=oldParent
+            saved.restore()
+            throw failure
+        }
         return true
     }
 }
@@ -345,6 +385,7 @@ class RetireSnapshot {
     private edited=0
     private revision=0
     private epochVersion=0
+    private edges=array.empty(.)
     init(node,acl) {
         this.node=node
         this.acl=acl
@@ -353,9 +394,11 @@ class RetireSnapshot {
         this.owner=acl.holder()
         this.edited=node.modified()
         this.revision=node.revision()
+        this.edges=node.links()
         this.epochVersion=node.retireEpoch()
     }
     func restore() {
+        this.node.restoreLinks(this.edges)
         this.acl.restoreRetirePolicy(this.owner,this.grants)
         this.node.restoreRetireState(this.targets,this.edited,this.revision,this.epochVersion)
     }
@@ -386,7 +429,23 @@ class Entry {
     }
 }
 // Only EL1 holds this registry. Never reuse an OID within a boot.
+class Retirement {
+    victims=array.empty(.)
+    snapshots=array.empty(RetireSnapshot)
+    entries=array.empty(Entry)
+    positions={}
+    bindings={}
+    func rollback(reg) {
+        reg.restoreLaunch(this.entries,this.positions)
+        reg.bindings=this.bindings
+        for snapshot in this.snapshots { snapshot.restore() }
+    }
+    func commit() {
+        for victim in this.victims { victim.destroy() }
+    }
+}
 class Registry {
+    bindings={}
     private key=new RegistryKey()
     private entries=array.empty(Entry)
     private positions={}
@@ -488,73 +547,99 @@ class Registry {
         return ids
     }
     func retire(actor,obj) {
+        transaction=this.prepareRetire(actor,obj)
+        if not transaction.exists() { return false }
+        transaction.commit()
+        return true
+    }
+    func prepareRetire(actor,obj) {
         oid=this.id(obj)
-        if oid<=1 { return false }
-        if not this.resolve(actor,oid,3).exists() { return false }
-        // Collect every potentially affected principal/target BEFORE making
-        // changes. Incoming edges include owner and all grant actors; outgoing
-        // reverse edges include every policy where the dying node is actor.
-        acl=this.policy(obj)
+        if oid<=1 or not this.resolve(actor,oid,3).exists() { return null(Retirement) }
+        // EL1 serializes registry changes. Prepare the complete ownership
+        // closure and undo log before touching any ACL or identity.
+        victims=array.empty(.)
+        victims=array.append(victims,obj)
         nodes=array.empty(.)
-        nodes=array.append(nodes,obj)
-        if acl.holder()!=obj { nodes=array.append(nodes,acl.holder()) }
-        for grant in acl.launchGrants() {
-            if not array.contains(nodes,grant.actor) { nodes=array.append(nodes,grant.actor) }
+        for (cursor=0;cursor<#victims;cursor++) {
+            current=victims[cursor]
+            policy=this.policy(current)
+            if not array.contains(nodes,current) { nodes=array.append(nodes,current) }
+            if not array.contains(nodes,policy.holder()) { nodes=array.append(nodes,policy.holder()) }
+            for grant in policy.launchGrants() {
+                if not array.contains(nodes,grant.actor) { nodes=array.append(nodes,grant.actor) }
+            }
+            for target in current.related() {
+                if not array.contains(nodes,target) { nodes=array.append(nodes,target) }
+                if this.policy(target).holder()==current { victims=array.append(victims,target) }
+            }
         }
-        for target in obj.related() {
-            if not array.contains(nodes,target) { nodes=array.append(nodes,target) }
+        dead={}
+        for victim in victims { dead[string(this.id(victim))]=1 }
+        nextBindings=this.bindings
+        for edge in this.bindings {
+            if map.contains(dead,string(this.bindings[edge])) or map.contains(dead,string.slice(edge,0,string.indexOf(edge,"."))) {
+                nextBindings=map.remove(nextBindings,edge)
+            }
         }
-        snapshots=array.empty(RetireSnapshot)
-        for node in nodes { snapshots=array.append(snapshots,new RetireSnapshot(node,this.policy(node))) }
-        entries=this.entries
-        positions=this.positions
+        // Ordinary links are weak for destruction, never ownership edges.
+        for entry in this.entries {
+            for child in entry.target.links() {
+                if array.contains(victims,child) and not array.contains(nodes,entry.target) {
+                    nodes=array.append(nodes,entry.target)
+                    break
+                }
+            }
+        }
+        transaction=new Retirement()
+        transaction.victims=victims
+        for node in nodes { transaction.snapshots=array.append(transaction.snapshots,new RetireSnapshot(node,this.policy(node))) }
+        transaction.entries=this.entries
+        transaction.positions=this.positions
+        transaction.bindings=this.bindings
         try {
-            // Drop incoming references before walking outgoing edges (self grants).
-            acl.releaseTarget()
-            affected=obj.related()
-            for target in affected {
-                this.policy(target).detach(obj,this.system)
+            this.bindings=nextBindings
+            for node in nodes { node.removeLinks(victims) }
+            for (index=#victims-1;index>=0;index--) {
+                victim=victims[index]
+                oid=this.id(victim)
+                acl=this.policy(victim)
+                acl.releaseTarget()
+                for target in victim.related() {
+                    this.policy(target).detach(victim)
+                }
+                // Compact storage while keeping every surviving external ID unchanged.
+                atIndex=this.positions[string(oid)]
+                tail=#this.entries-1
+                if atIndex!=tail {
+                    moved=this.entries[tail]
+                    this.entries[atIndex]=moved
+                    this.positions[string(moved.oid)]=atIndex
+                }
+                this.entries=array.remove(this.entries,tail)
+                this.positions=map.remove(this.positions,string(oid))
+                victim.changed()
             }
-            // Compact storage while keeping every surviving external ID unchanged.
-            atIndex=this.positions[string(oid)]
-            tail=#this.entries-1
-            if atIndex!=tail {
-                moved=this.entries[tail]
-                this.entries[atIndex]=moved
-                this.positions[string(moved.oid)]=atIndex
-            }
-            this.entries=array.remove(this.entries,tail)
-            this.positions=map.remove(this.positions,string(oid))
-            obj.changed()
         } catch failure {
-            // These restores are only field assignments. In particular, do not
-            // allocate a new ACL or attempt to recreate a destroyed object.
-            this.entries=entries
-            this.positions=positions
-            for snapshot in snapshots { snapshot.restore() }
+            transaction.rollback(this)
             throw failure
         }
-        // Irreversible identity destruction happens only after all operations
-        // that may allocate and all policy changes have succeeded.
-        obj.destroy()
-        return true
+        return transaction
     }
 
 }
 
 // ObjectTree entries store identities, never direct access grants.
 class ObjectTree {
-    private names={}
     private registry=null(Registry)
     init(registry) { this.registry=registry }
     private func valid(name) {
         return #name>0 and not string.contains(name,".")
     }
-    func launchNames() { return this.names }
-    func restoreLaunch(names) { this.names=names }
+    func launchNames() { return this.registry.bindings }
+    func restoreLaunch(names) { this.registry.bindings=names }
     func mountEntry(parent,name,child) {
         assert(this.valid(name) and this.registry.contains(child))
-        this.names[string(this.registry.id(parent))+"."+name]=this.registry.id(child)
+        this.registry.bindings[string(this.registry.id(parent))+"."+name]=this.registry.id(child)
     }
     func bind(by,parent,name,child) {
         if not this.valid(name) { return false }
@@ -562,8 +647,8 @@ class ObjectTree {
         c=this.registry.id(child)
         if not this.registry.resolve(by,p,2).exists() or not this.registry.resolve(by,c,3).exists() { return false }
         key=string(p)+"."+name
-        if map.contains(this.names,key) and this.registry.live(this.names[key]) { return false }
-        this.names[key]=c
+        if map.contains(this.registry.bindings,key) and this.registry.live(this.registry.bindings[key]) { return false }
+        this.registry.bindings[key]=c
         parent.revised()
         return true
     }
@@ -571,10 +656,23 @@ class ObjectTree {
         p=this.registry.id(parent)
         if not this.valid(name) or not this.registry.resolve(by,p,2).exists() { return false }
         key=string(p)+"."+name
-        if not map.contains(this.names,key) { return false }
-        this.names=map.remove(this.names,key)
+        if not map.contains(this.registry.bindings,key) { return false }
+        this.registry.bindings=map.remove(this.registry.bindings,key)
         parent.revised()
         return true
+    }
+    // Return one visible edge. Neither endpoint confers read access to the other.
+    func child(actor,parent,index) {
+        if index<0 or not this.registry.resolve(actor,parent,1).exists() { return "" }
+        prefix=string(parent)+"."
+        for key in map.keys(this.registry.bindings) {
+            if string.indexOf(key,prefix)!=0 { continue }
+            id=this.registry.bindings[key]
+            if not this.registry.resolve(actor,id,1).exists() { continue }
+            if index==0 { return string(id)+"."+string.slice(key,#prefix,#key) }
+            index--
+        }
+        return ""
     }
     func lookup(by,path) {
         return this.relative(by,this.registry.root(),path)
@@ -594,8 +692,8 @@ class ObjectTree {
         for part in string.split(path,".") {
             if not this.valid(part) { return missing }
             key=string(this.registry.id(current))+"."+part
-            if not map.contains(this.names,key) { return missing }
-            current=this.registry.resolve(by,this.names[key],1)
+            if not map.contains(this.registry.bindings,key) { return missing }
+            current=this.registry.resolve(by,this.registry.bindings[key],1)
             if not current.exists() { return missing }
         }
         return current

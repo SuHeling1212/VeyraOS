@@ -1,0 +1,23 @@
+// Raw input is available only to the focused display manager.
+import "objects.vir"
+namespace devices {
+    func uptimeMillis() { return CPU.invoke(8) }
+    func clockSeconds() { return CPU.invoke(9) }
+    func find(parent,label) {
+        for (i=0;true;i++) {
+            edge=objects.child(parent,i)
+            if edge=="" { break }
+            parts=string.split(edge,".")
+            if parts[1]==label { return number(parts[0]) }
+        }
+        return 0
+    }
+    func device(label) {
+        branch=devices.find(1,"devices")
+        if branch==0 { return 0 }
+        return devices.find(branch,label)
+    }
+    func keyboard() { return CPU.invoke(263) }
+    func mouse() { return CPU.invoke(264) }
+    func displaySize() { return CPU.invoke(265) }
+}

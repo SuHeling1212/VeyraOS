@@ -198,7 +198,7 @@ doc=registry.create("record")
 assert(registry.policy(doc).transfer(root,worker))
 assert(out.set(root,worker,2))
 assert(registry.retire(root,worker))
-assert(registry.resolve(root,registry.id(doc),3)==doc)
+assert(not doc.exists())
 assert(not out.allows(worker,1))
 assert(not out.allows(registry.create("worker"),1))
 io.println("K11 independent lifetime")
@@ -241,7 +241,7 @@ try {
 } catch reason {
     Persistent=null(Graph)
     io.println(reason)
-    io.println("recovery console")
+    io.println("storage unavailable")
 }
 pending=false
 processes=registry.create("processes")
@@ -270,7 +270,7 @@ assert(readField(tree.lookup(root,".classes.Data"),"base")==".")
 assert(readField(tree.lookup(root,".classes.Device"),"base")==".")
 assert(readField(tree.lookup(root,".classes.Execution"),"base")==".")
 assert(readField(tree.lookup(root,".classes.System"),"base")==".")
-assert(readField(tree.lookup(root,".classes.Terminal"),"base")==".")
+assert(readField(tree.lookup(root,".classes.Surface"),"base")==".")
 checkData(registry,root)
 applicationCatalog=null(ApplicationCatalog)
 if storageReady and native.catalogAvailable()==1 {
@@ -278,22 +278,13 @@ if storageReady and native.catalogAvailable()==1 {
     catch failure { io.println("application catalog recovery") }
 }
 jobs=new Jobs(registry,tree,processes,apps,applicationCatalog,peripherals)
-terminals=registry.create("terminals")
-assert(tree.bind(root,root,"terminals",terminals))
-sessions=[new Terminal("primary"),new Terminal("secondary")]
-for session in sessions {
-    registry.adopt(session)
-    assert(tree.bind(root,terminals,session.name(),session))
-}
-currentSession=sessions[0]
-editing=false
-keyboardEditing=false
 assert(tree.lookup(root,".")==root)
 assert(tree.lookup(root,".devices.serial")==screen)
 assert(tree.relative(root,hardware,"serial")==screen)
 // Offline boot policy. Only the first live job receives these launch grants.
 foreground=null(Process)
 initialFocus=false
+initialInspector=false
 initialGraphics=false
 initialNamedGrants=""
 initialSlot=-1
@@ -310,6 +301,19 @@ if initialSlot>=0 {
             if #grantName==0 { continue }
             if jobs.authorizeNamed(root,registry.id(initialJob),grantName,true)!=1 { io.println("init named grant unavailable") }
         }
+        if initialInspector {
+            for branch in [root,hardware,classes,systemNode] {
+                assert(registry.policy(branch).set(root,initialJob,1))
+                prefix=string(registry.id(branch))+"."
+                if branch==root { continue }
+                bindings=tree.launchNames()
+                for edge in map.keys(bindings) {
+                    if string.indexOf(edge,prefix)!=0 { continue }
+                    item=registry.resolve(root,bindings[edge],1)
+                    if item.exists() { assert(registry.policy(item).set(root,initialJob,1)) }
+                }
+            }
+        }
         if initialGraphics and jobs.grantGraphics(root,registry.id(initialJob))!=1 { io.println("init graphics unavailable") }
         if initialFocus {
             foreground=initialJob
@@ -318,10 +322,6 @@ if initialSlot>=0 {
         io.println("init started")
     } else { io.println("init unavailable") }
 }
-command=0
-recipient=null(Process)
-extra=0
-discardPaste=false
 while true {
     if foreground.exists() and foreground.closing {
         foreground.focus(false)
@@ -329,120 +329,7 @@ while true {
         foreground=null(Process)
     }
     byte=devices.read(console,root)
-    // A serial command owns its input stream. Only an explicit keyboard
-    // session consumes raw keyboard events; otherwise leave them queued
-    // for device readers, even between individual UART bytes.
-    if byte<0 and editing and keyboardEditing and not jobs.graphicsActive() { byte=peripherals.keyByte(registry,root) }
-    if byte>=0 {
-        if editing {
-            if byte==3 { editing=false; keyboardEditing=false }
-            if currentSession.input(byte) {
-                editing=false
-                keyboardEditing=false
-                try {
-                    currentSession.command(root,registry,tree,jobs,screen,storageReady,peripherals,Persistent)
-                    if currentSession.active.exists() {
-                        foreground=currentSession.active
-                        foreground.focus(true)
-                    }
-                } catch commandError { io.println(commandError) }
-            }
-        } else if discardPaste {
-            if byte==29 { discardPaste=false; io.println("detached") }
-        } else if foreground.exists() {
-            // Bound UART work so a paste cannot starve runnable tasks.
-            for (burst=0;burst<32;burst++) {
-                if byte==29 or not foreground.key(byte) {
-                    foreground.focus(false)
-                    foreground.clearKeys()
-                    foreground=null(Process)
-                    if byte==29 { io.println("detached") }
-                    else { discardPaste=true; io.println("input overflow: press Ctrl+]") }
-                    break
-                }
-                if burst==31 { break }
-                byte=devices.read(console,root)
-                if byte<0 { break }
-            }
-        } else if extra!=0 {
-            if not recipient.exists() { io.println("no job") }
-            else if extra==101 or extra==120 {
-                level=0
-                if extra==101 { level=2 }
-                if jobs.authorize(registry,recipient,byte-48,level) { io.println("updated") }
-                else { io.println("app rejected") }
-            } else if extra==99 or extra==109 {
-                targetJob=jobs.find(byte-48)
-                if targetJob.exists() and recipient!=targetJob {
-                    if extra==99 { recipient.destination=targetJob }
-                    else { recipient.revokePages(); recipient.peer=targetJob }
-                    io.println("connected")
-                }
-                else { io.println("no job") }
-            } else if recipient.enqueue(byte) { io.println("queued") }
-            else { io.println("queue full") }
-            extra=0
-            recipient=null(Process)
-        } else if pending {
-            pending=false
-            if command==0 and (byte==58 or byte==59 or byte==91 or byte==93) {
-                keyboardEditing=byte==91 or byte==93
-                if byte==58 or byte==91 { currentSession=sessions[0] }
-                else { currentSession=sessions[1] }
-                editing=true
-            } else if command==33 {
-                if byte==114 or byte==111 or byte==115 { powerControl(byte,Persistent,storageReady) }
-                else { io.println("unknown power command") }
-            } else if byte>=48 and byte<=57 {
-                slot=byte-48
-                job=jobs.find(slot)
-                if command==102 {
-                    if not job.exists() and storageReady {
-                        if jobs.start(slot,registry,screen) { job=jobs.find(slot) }
-                    }
-                    if job.exists() and not job.closing and not job.output.exists() { foreground=job; job.focus(true); io.println("attached") }
-                    else { io.println("no job") }
-                } else if command==0 {
-                    if not storageReady or not jobs.start(slot,registry,screen) { io.println("app rejected") }
-                } else if not job.exists() { io.println("no job") }
-                else if command==101 or command==120 or command==105 or command==99 or command==109 { recipient=job; extra=command }
-                else if command==117 { job.revokePages(); io.println("unmapped") }
-                else if command==98 or command==110 or command==119 or command==122 {
-                    if netNode.exists() {
-                        permission=0
-                        if command==110 { permission=1 }
-                        if command==119 { permission=2 }
-                        access=0
-                        if command==98 or command==119 { access=2 }
-                        if access==0 { job.closeEndpoint() }
-                        assert(registry.policy(udpNode).set(root,job,access))
-                        assert(registry.policy(netNode).set(root,job,permission))
-                        io.println("updated")
-                    } else { io.println("no network") }
-                }
-                else if command==116 or command==118 {
-                    if clockNode.exists() {
-                        access=0
-                        if command==116 { access=1 }
-                        assert(registry.policy(clockNode).set(root,job,access))
-                        io.println("updated")
-                    } else { io.println("no clock") }
-                }
-                else if command==100 { job.destination=null(Process); io.println("disconnected") }
-                else if command==112 { job.paused=true; io.println("paused") }
-                else if command==114 { if job.closing { io.println("terminating") } else { job.paused=false; io.println("resumed") } }
-                else if command==107 { if jobs.finish(job,registry,Persistent,3) { io.println("killed") } else { io.println("terminating") } }
-                else if command==104 { job.quantum=125000; io.println("high") }
-                else if command==108 { job.quantum=62500; io.println("normal") }
-                else { io.println(jobs.status(job)) }
-            } else if command==0 and (byte==102 or byte==98 or byte==110 or byte==119 or byte==122 or byte==116 or byte==118 or byte==101 or byte==120 or byte==33 or byte==109 or byte==117 or byte==99 or byte==100 or byte==105 or byte==112 or byte==114 or byte==107 or byte==104 or byte==108 or byte==115) {
-                command=byte
-                pending=true
-            } else { io.println("app rejected") }
-        } else if byte==29 { pending=true; command=0 }
-        else { assert(devices.write(console,root,byte)) }
-    }
+    if byte>=0 and foreground.exists() { foreground.key(byte) }
     jobs.foreground=foreground
     jobs.tick(registry,devices,console,screen,Persistent,byte<0)
-    for terminal in sessions { terminal.pollExit() }
 }

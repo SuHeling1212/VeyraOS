@@ -11,8 +11,7 @@ def boot(expected):
                 if b"K15 recovery" in line: break
             identity=p.stdout.readline().strip()
             assert identity==b"1",identity
-            p.stdin.write(b'\x1d0')
-            p.stdin.flush()
+            assert p.stdout.readline().strip()==b"init started"
             for target in [str(expected),str(expected+1),"app exited"]:
                 value=p.stdout.readline().decode().strip()
                 print(value,flush=True)
@@ -91,7 +90,7 @@ with tempfile.TemporaryDirectory() as tmp:
     sp.run([env.get('VIRELC','../repo/virelc'),'--target','arm64-el0',str(src),'-o',str(app)],check=True)
     sp.run(['python3','tools/install.py',str(disk),'0',str(app)],check=True)
     try:
-        sp.run(['./build.sh'],env=dict(env,VEYRA_TEST_GRAPH='1'),check=True)
+        sp.run(['./build.sh'],env=dict(env,VEYRA_TEST_GRAPH='1',VEYRA_INIT_SLOT='0'),check=True)
         boot(0)
         first,_=latest()
         boot(1)
@@ -107,6 +106,7 @@ with tempfile.TemporaryDirectory() as tmp:
         boot(2)
         # A new installation in the same slot has no implicit access to its predecessor.
         sp.run(["python3","tools/install.py",str(disk),"0",str(app)],check=True)
+        sp.run(['./build.sh'],env=dict(env,VEYRA_TEST_GRAPH='1',VEYRA_INIT_SLOT='0'),check=True)
         boot(0)
         legacy_node_tags()
         boot(1) # previous installation counter and all old node identities survive

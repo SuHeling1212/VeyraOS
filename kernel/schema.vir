@@ -1,3 +1,4 @@
+import "integer.vir"
 import "objects.vir"
 
 // Restore only explicitly registered types. Constructors must be side-effect free.
@@ -15,20 +16,6 @@ class ArchivedRecord extends . {
 }
 // Each graph node owns identity and policy independently of its scalar payload.
 // Field triples retain their wire representation, including old exact fractions.
-func fieldInteger(value) {
-    bytes=string.encode(value)
-    if #bytes==0 { throw "missing integer" }
-    start=0
-    if bytes[0]==45 or bytes[0]==43 { start=1 }
-    if start==#bytes { throw "missing digits" }
-    result=0
-    for (i=start;i<#bytes;i++) {
-        if bytes[i]<48 or bytes[i]>57 { throw "invalid digit" }
-        result=result*10+(bytes[i]-48)
-    }
-    if bytes[0]==45 { return 0-result }
-    return result
-}
 func exactScalar(text) {
     slash=string.indexOf(text,"/")
     if slash<0 {

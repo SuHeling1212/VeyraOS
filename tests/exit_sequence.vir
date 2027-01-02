@@ -1,0 +1,8 @@
+for (caseSlot=0;caseSlot<4;caseSlot++) {
+    assert(jobs.start(caseSlot,registry,screen))
+    while jobs.find(caseSlot).exists() {
+        jobs.tick(registry,devices,console,screen,Persistent,true)
+    }
+    assert(native.poolUsed()==native.kernelHeapPages())
+    io.println("released")
+}

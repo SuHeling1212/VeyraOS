@@ -7,7 +7,7 @@ U virel_u64_0_surfaceSelfTest(void) {
     if(!frame||!virel_u64_3_frameMap(a,4,frame)) return 0;
     U existing=messagePage(a,4);
     WORD(existing)=0x123456;
-    if(virel_u64_3_surfaceOpen(a,321,200)||virel_u64_3_surfaceOpen(a,320,0)) return 0;
+    if(virel_u64_3_surfaceOpen(a,401,200)||virel_u64_3_surfaceOpen(a,320,0)) return 0;
     U first=virel_u64_3_surfaceOpen(a,320,200);
     if(first!=5||virel_u64_3_surfaceOpen(a,1,1)) return 0;
     for(U i=0;i<125;i++) {
@@ -18,9 +18,9 @@ U virel_u64_0_surfaceSelfTest(void) {
     U last=messagePage(a,first+124);
     WORD(last+4088)=0xaabbcc;
     if(!virel_u64_1_surfacePresent(a)) return 0;
-    if(AT(W,PIXELS)!=0x102030||AT(W,PIXELS+4*512)!=0x102031||AT(W,PIXELS+4*(64000-1))!=0xaabbcc) return 0;
+    if(AT(W,PIXELS)!=0x102030||AT(W,PIXELS+4*(VIEW_W+192))!=0x102031||AT(W,PIXELS+4*(199*VIEW_W+319))!=0xaabbcc) return 0;
     WORD(last+4088)=0x1000000;
-    if(virel_u64_1_surfacePresent(a)||AT(W,PIXELS+4*(64000-1))!=0xaabbcc) return 0;
+    if(virel_u64_1_surfacePresent(a)||AT(W,PIXELS+4*(199*VIEW_W+319))!=0xaabbcc) return 0;
     if(!virel_u64_1_surfaceClose(a)||!virel_u64_1_surfaceClose(a)||virel_u64_1_surfaceBase(a)||messagePage(a,first)||WORD(existing)!=0x123456) return 0;
     U head=0,p;
     while((p=takePage())) { WORD(p)=head;head=p; }

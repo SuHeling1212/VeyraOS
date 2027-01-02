@@ -1,5 +1,5 @@
 import "store.vir"
-import "schema.vir"
+import "integer.vir"
 
 // Durable, root-only application definitions. The executable Binary remains
 // in its installation partition. Runtime OIDs are never written to this store.
@@ -61,6 +61,16 @@ class ApplicationCatalog {
         nextEntries=array.append(this.entries,item)
         nextNames=this.names
         nextNames[label]=#this.entries
+        return this.commit(nextEntries,nextNames)
+    }
+    func remove(label) {
+        if not map.contains(this.names,label) { return false }
+        nextEntries=array.remove(this.entries,this.names[label])
+        nextNames=map.remove(this.names,label)
+        for (i=0;i<#nextEntries;i++) { nextNames[nextEntries[i].label]=i }
+        return this.commit(nextEntries,nextNames)
+    }
+    private func commit(nextEntries,nextNames) {
         output=new Stream()
         output.limit=122880
         output.put("VeyraCatalog1")

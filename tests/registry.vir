@@ -31,11 +31,15 @@ assert(not targetPolicy.allows(ownerProbe,2))
 assert(targetPolicy.transfer(root,ownerProbe))
 assert(#ownerProbe.related()==1)
 assert(targetPolicy.set(ownerProbe,root,1))
-// No duplicate grant to the successor may survive owner retirement.
+leaf=registry.create("grandchild")
+assert(registry.policy(leaf).transfer(root,targetProbe))
+assert(not registry.policy(ownerProbe).transfer(root,leaf))
+keptChild=registry.create("keptChild")
+assert(registry.policy(keptChild).transfer(root,targetProbe))
+assert(registry.policy(keptChild).transfer(targetProbe,root))
 assert(registry.retire(root,ownerProbe))
-assert(targetPolicy.holder()==root)
-assert(#targetPolicy.accessList()==0)
-assert(registry.retire(root,targetProbe))
+assert(not leaf.exists() and not targetProbe.exists())
+assert(registry.retire(root,keptChild))
 
 probeReader=registry.create("reader")
 probeOwner=registry.create("holder")
@@ -50,13 +54,10 @@ for (step=0;step<64;step++) {
 assert(#probeReader.related()==32 and #probeOwner.related()==32)
 assert(registry.retire(root,probeReader))
 assert(registry.retire(root,probeOwner))
-for remainingTarget in remainingTargets {
-    assert(#registry.policy(remainingTarget).accessList()==0)
-    assert(registry.retire(root,remainingTarget))
-}
+for remainingTarget in remainingTargets { assert(not remainingTarget.exists()) }
 selfTarget=registry.create("self")
-assert(registry.policy(selfTarget).transfer(root,selfTarget))
-assert(registry.retire(selfTarget,selfTarget))
+assert(not registry.policy(selfTarget).transfer(root,selfTarget))
+assert(registry.retire(root,selfTarget))
 
 // A job grant changes runtime permissions but not the graph version.
 testClock=new Epoch()
@@ -91,6 +92,9 @@ func testExecuteRights(registry,root) {
     assert(not registry.resolve(execActor,registry.id(execImage),1).exists())
     assert(not registry.policy(execImage).setExecute(root,execActor,true))
     assert(not execImage.replaceOctets([17]))
+    assert(execPolicy.setApplicationAccess(root,execActor,false,true))
+    assert(not execPolicy.allows(execActor,1) and execPolicy.allows(execActor,2))
+    assert(execPolicy.allows(execActor,4) and not execPolicy.allows(execActor,3))
     assert(execPolicy.set(root,execActor,1))
     assert(execPolicy.setExecute(root,execActor,false))
     assert(execPolicy.allows(execActor,1) and not execPolicy.allows(execActor,4))

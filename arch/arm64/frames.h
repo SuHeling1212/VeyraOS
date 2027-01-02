@@ -93,13 +93,13 @@ U virel_u64_3_frameRevoke(U task,U n,U id) {
 // the ordinary physical pool; no storage is reserved per process. The caller
 // receives a contiguous range of otherwise-unused shared-page slots.
 // 64 bits per pixel in the EL0 Shared ABI, low 24 bits are RGB.
-#define SURFACE_MAX_W 320UL
-#define SURFACE_MAX_H 200UL
+#define SURFACE_MAX_W 400UL
+#define SURFACE_MAX_H 256UL
 #define SURFACE_BASE(s) WORD(CONTEXT(s)+1120)
 #define SURFACE_W(s) WORD(CONTEXT(s)+1128)
 #define SURFACE_H(s) WORD(CONTEXT(s)+1136)
 #define SURFACE_COUNT(s) WORD(CONTEXT(s)+1144)
-_Static_assert((SURFACE_MAX_W*SURFACE_MAX_H+511)/512<=128,"surface frame staging budget");
+_Static_assert((SURFACE_MAX_W*SURFACE_MAX_H+511)/512<=253,"surface frame staging budget");
 static U surfaceSlot(U task) {
     U s=taskSlot(task);
     return s&&!WORD(CONTEXT(s)+872)?s:0;
@@ -115,7 +115,7 @@ U virel_u64_3_surfaceOpen(U task,U width,U height) {
         if(++run==count) break;
     }
     if(run!=count) return 0;
-    U ids[128],n=0;
+    U ids[253],n=0;
     for(;n<count;n++) {
         U id=virel_u64_0_frameAlloc();
         if(!id) break;
@@ -143,8 +143,8 @@ U virel_u64_1_surfaceClose(U task) {
     if(!s) return 0;
     U count=SURFACE_COUNT(s),first=SURFACE_BASE(s);
     if(!count) return 1; // idempotent cleanup
-    U ids[128];
-    if(count>128||first<4||first+count>257) return 0;
+    U ids[253];
+    if(count>253||first<4||first+count>257) return 0;
     for(U i=0;i<count;i++) {
         U slot=first+i,index=FRAME_KEY(s,slot);
         if(!GRANT(s,slot)||index>=FRAME_COUNT||!FRAME_ID(index)||GRANT(s,slot)!=descriptor(index)) return 0;

@@ -22,7 +22,7 @@ def reject(data):
         except subprocess.TimeoutExpired:
             child.terminate()
             output, _ = child.communicate(timeout=5)
-    assert b'recovery console' in output and b'K15 recovery' not in output, output
+    assert b'storage unavailable' in output and b'K15 recovery' not in output, output
     assert disk.read_bytes() == data
 
 

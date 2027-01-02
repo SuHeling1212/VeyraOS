@@ -33,9 +33,6 @@ if CPU.invoke(6)==0 {
                     actual=vm.stdout.readline().strip()
                     print(actual,flush=True)
                     assert actual==expected,(expected,actual)
-                vm.stdin.write(b'\x1d:.system.memory\n\x1d:field nonKernelHeapPages\n')
-                vm.stdin.flush()
-                assert vm.stdout.readline().startswith(b'Memory memory #')
                 assert int(vm.stdout.readline())==0
                 print("non-kernel physical pages after retry and exit: 0",flush=True)
             finally:

@@ -1,5 +1,5 @@
 // Single producer process and its parent. EL1 serializes all queue operations.
-class TerminalChannel {
+class ByteStream {
     private bytes=[]
     private head=0
     private size=0

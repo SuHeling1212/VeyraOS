@@ -55,6 +55,7 @@ if test "${VEYRA_TEST_EXIT_OOM:-0}" = 1; then
     mkdir -p build/check
     cp kernel/*.vir build/check/
     python3 tests/exit_oom_inject.py build/check/loader.vir
+    sed '/assert(tree.relative(root,hardware,"serial")==screen)/r tests/exit_sequence.vir' kernel/main.vir >build/check/main.vir
     entry=build/check/main.vir
 fi
 if test "${VEYRA_TEST_ASYNC_DISPATCH:-0}" = 1; then
@@ -105,6 +106,12 @@ if test -n "${VEYRA_INIT_SLOT:-}${VEYRA_INIT_GRANTS:-}${VEYRA_INIT_NAMED_GRANTS:
     mkdir -p build/check
     if test "$entry" = kernel/main.vir; then cp kernel/*.vir build/check/; fi
     python3 tools/init.py "$entry"
+    entry=build/check/main.vir
+fi
+if test -n "${VEYRA_CATALOG:-}"; then
+    mkdir -p build/check
+    if test "$entry" = kernel/main.vir; then cp kernel/*.vir build/check/; fi
+    python3 tools/catalog.py "$entry"
     entry=build/check/main.vir
 fi
 set -- --target arm64-virt-runtime "$entry" -o build/veyra.elf --native-object build/virt.o --native-object build/enter.o --native-object build/boot.o --mmu off --allow-hardware uart0 --opt-level "${OPT:-2}"

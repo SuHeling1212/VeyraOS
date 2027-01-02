@@ -29,7 +29,7 @@ if not Persistent.has("Home") {
         sub.link(member)
     }
     assert(registry.policy(sub).set(root,home,1))
-    assert(registry.policy(sub).transfer(root,sub))
+    assert(registry.policy(sub).transfer(root,archived))
     memo=new Value("memo","Object") at Persistent.Work.Notes.First
     assert(memo.defineField("title","string","多级路径"))
     // A retiring owner may previously have given the system read access.
@@ -37,11 +37,20 @@ if not Persistent.has("Home") {
     temporaryOwner=registry.create("temporary owner")
     assert(registry.policy(memo).transfer(root,temporaryOwner))
     assert(registry.policy(memo).set(temporaryOwner,root,1))
+    assert(registry.policy(memo).transfer(temporaryOwner,root))
     assert(registry.retire(root,temporaryOwner))
     Persistent.publish("Work.Notes.Second",home)
     Persistent.publish("Temp.Dir.Leaf",memo)
     assert(Persistent.unlink("Temp.Dir.Leaf"))
     assert(not tree.lookup(root,"Persistent.Temp").exists())
+    parentRecord=new Value("bundle","Object") at Persistent.Bundle
+    childRecord=new Value("part","Object") at Persistent.Parts
+    Persistent.publish("Alias",childRecord)
+    assert(registry.policy(childRecord).transfer(root,parentRecord))
+    parentRecord.link(home)
+    assert(Persistent.removeRecord("Bundle",parentRecord))
+    assert(not childRecord.exists() and home.exists())
+    assert(not tree.lookup(root,"Persistent.Alias").exists())
     discard=new .("obsolete") at Persistent.Work.Notes.Discard
     assert(registry.retire(root,discard))
     Persistent.sync()
@@ -51,6 +60,7 @@ if not Persistent.has("Home") {
     assert(blockedPath)
     Persistent.sync()
 }
+assert(not Persistent.has("Bundle") and not Persistent.has("Parts") and not Persistent.has("Alias"))
 current=tree.lookup(root,"Persistent.Home")
 assert(tree.lookup(root,"Persistent.Work.Notes.Second")==current)
 assert(readField(tree.lookup(root,"Persistent.Work.Notes.First"),"title")=="多级路径")
@@ -65,7 +75,7 @@ assert(current.child(0).type()==".")
 assert(current.child(0).child(0)==current)
 assert(registry.policy(current.child(0)).allows(current,1))
 assert(not registry.policy(current.child(0)).allows(current,2))
-assert(registry.policy(current.child(0)).allows(current.child(0),3))
+assert(registry.policy(current.child(0)).allows(Persistent.entry("Users.old"),3))
 assert(current.text()=="维瑞尔" and current.count()==1)
 io.println(current.identity())
 assert(current.child(0).child(70).text()=="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")

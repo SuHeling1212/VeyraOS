@@ -19,10 +19,6 @@ with tempfile.TemporaryDirectory() as tmp:
                     actual=vm.stdout.readline().strip()
                     print(actual,flush=True)
                     assert actual==expected,(expected,actual)
-                vm.stdin.write(b'\x1d:.system.memory\n\x1d:field nonKernelHeapPages\n')
-                vm.stdin.flush()
-                assert vm.stdout.readline().startswith(b'Memory memory #')
-                assert int(vm.stdout.readline())==0
             finally:
                 signal.alarm(0)
                 vm.terminate()

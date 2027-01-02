@@ -13,7 +13,7 @@ namespace graphics {
         private w=0
         private h=0
         init(width,height) {
-            if width<1 or width>320 or height<1 or height>200 or math.floor(width)!=width or math.floor(height)!=height {
+            if width<1 or width>400 or height<1 or height>256 or math.floor(width)!=width or math.floor(height)!=height {
                 throw "invalid surface dimensions"
             }
             // The message page may already belong to the application's IPC.
@@ -50,6 +50,49 @@ namespace graphics {
             if this.first==0 { throw "surface closed" }
             this.checkColor(color)
             for (i=0;i<this.w*this.h;i++) { Shared.store(this.first*512+i,color) }
+        }
+        public func rect(x,y,w,h,color) {
+            this.checkColor(color)
+            if this.first==0 or math.floor(x)!=x or math.floor(y)!=y or math.floor(w)!=w or math.floor(h)!=h { throw "invalid rectangle" }
+            left=x
+            if left<0 { left=0 }
+            top=y
+            if top<0 { top=0 }
+            for (row=top;row<y+h and row<this.h;row++) {
+                start=this.first*512+row*this.w
+                for (col=left;col<x+w and col<this.w;col++) { Shared.store(start+col,color) }
+            }
+        }
+        // Integer Bresenham line. Reject out-of-surface endpoints before
+        // stepping so untrusted coordinates cannot cause an unbounded walk.
+        public func line(x,y,endX,endY,color) {
+            this.checkPosition(x,y)
+            this.checkPosition(endX,endY)
+            this.checkColor(color)
+            dx=endX-x
+            dy=endY-y
+            sx=1
+            sy=1
+            if dx<0 { dx=0-dx; sx= -1 }
+            if dy<0 { dy=0-dy; sy= -1 }
+            err=dx-dy
+            while true {
+                Shared.store(this.first*512+y*this.w+x,color)
+                if x==endX and y==endY { break }
+                twice=2*err
+                if twice>0-dy { err-=dy; x+=sx }
+                if twice<dx { err+=dx; y+=sy }
+            }
+        }
+        public func bitmap(x,y,w,h,pixels) {
+            this.checkPosition(x,y)
+            this.checkPosition(x+w-1,y+h-1)
+            if w<1 or h<1 or #pixels!=w*h { throw "invalid bitmap" }
+            for value in pixels { this.checkColor(value) }
+            for (r=0;r<h;r++) {
+                start=this.first*512+(y+r)*this.w+x
+                for (c=0;c<w;c++) { Shared.store(start+c,pixels[r*w+c]) }
+            }
         }
         public func present() {
             return this.first!=0 and CPU.invoke(261)==1

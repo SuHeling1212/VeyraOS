@@ -1,0 +1,14 @@
+func fieldInteger(value) {
+    bytes=string.encode(value)
+    if #bytes==0 { throw "missing integer" }
+    start=0
+    if bytes[0]==45 or bytes[0]==43 { start=1 }
+    if start==#bytes { throw "missing digits" }
+    result=0
+    for (i=start;i<#bytes;i++) {
+        if bytes[i]<48 or bytes[i]>57 { throw "invalid digit" }
+        result=result*10+(bytes[i]-48)
+    }
+    if bytes[0]==45 { return 0-result }
+    return result
+}

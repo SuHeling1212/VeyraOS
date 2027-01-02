@@ -1,0 +1,16 @@
+namespace objects {
+    private func query(id,index,op) {
+        CPU.invoke(62001)
+        data=string.encode(string(id)+":"+string(index))
+        if #data>48 { return "" }
+        Shared.store(512,#data)
+        for (i=0;i<#data;i++) { Shared.store(513+i,data[i]) }
+        count=CPU.invoke(op)
+        if count<=0 or count>511 { return "" }
+        result=array.fill(count,0)
+        for (i=0;i<count;i++) { result[i]=Shared.load(513+i) }
+        return string.decode(result)
+    }
+    func child(id,index) { return objects.query(id,index,288) }
+    func field(id,index) { return objects.query(id,index,289) }
+}

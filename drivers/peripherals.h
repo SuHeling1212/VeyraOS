@@ -16,7 +16,13 @@ static int setupPeripheral(U dev,U queue) {
     REG(20)=1;
     if(!(REG(16)&1)) return 0;
     REG(36)=1; REG(32)=1;
-    REG(36)=0; REG(32)=0;
+    REG(20)=0;
+    W bits=0;
+    // Require VIRGL, RESOURCE_BLOB and CONTEXT_INIT together. Never
+    // negotiate graphics features on the input queues.
+    if(queue==GPU_CTRL && (REG(16)&25)==25) bits=25;
+    REG(36)=0; REG(32)=bits;
+    AT(W,queue+784)=bits;
     REG(112)=11;
     fence();
     if(!(REG(112)&8) || !bindQueue(dev,0,queue)) return 0;
@@ -26,17 +32,45 @@ static int setupPeripheral(U dev,U queue) {
     return 1;
 }
 
-static void gpuRect(U ptr) {
-    AT(W,ptr+8)=VIEW_W; AT(W,ptr+12)=VIEW_H;
-}
-static int gpuRequest(U op) {
+static int gpuRegion(U op,U x,U y,U width,U height) {
     U dev=AT(U,GPU_CTRL+768);
     U req=GPU_CTRL+1024,reply=req+128;
     if(!dev) return 0;
     clearWords(req,192);
     AT(W,req)=op;
     W size=0;
-    if(op==0x101) { // RESOURCE_CREATE_2D, B8G8R8X8
+    if(op==0x10c) { // HOST3D, MAPPABLE, blob_id 0: Venus reply SHM
+        AT(W,req+16)=1;
+        AT(W,req+24)=2;
+        AT(W,req+28)=2;
+        AT(W,req+32)=1;
+        AT(U,req+48)=4096;
+        size=56;
+    } else if(op==0x102) {
+        AT(W,req+24)=2;
+        size=32;
+    } else if(op==0x207) {
+        // Venus wire types from virglrenderer 1.1.0 venus-protocol.
+        // Configure a reply stream, then request vkEnumerateInstanceVersion.
+        // Only an actual mapped and validated reply can establish API support.
+        AT(W,req+4)=1; AT(U,req+8)=1; AT(W,req+16)=1;
+        AT(W,req+24)=52;
+        AT(W,req+32)=178; AT(U,req+40)=1;
+        AT(W,req+48)=2; AT(W,req+60)=4096;
+        AT(W,req+68)=137; AT(W,req+72)=1; AT(W,req+76)=1;
+        size=84;
+    } else if(op==0x108) { // GET_CAPSET_INFO
+        AT(W,req+24)=x;
+        size=32;
+    } else if(op==0x200 || op==0x201) {
+        AT(W,req+16)=1; // private probe context
+        if(op==0x200) {
+            AT(W,req+24)=3;
+            AT(W,req+28)=4; // VIRTIO_GPU_CAPSET_VENUS
+            AT(W,req+32)=0x6b7656;
+            size=96;
+        } else size=24;
+    } else if(op==0x101) { // RESOURCE_CREATE_2D, B8G8R8X8
         AT(W,req+24)=1; AT(W,req+28)=2;
         AT(W,req+32)=VIEW_W; AT(W,req+36)=VIEW_H;
         size=40;
@@ -45,9 +79,10 @@ static int gpuRequest(U op) {
         AT(U,req+32)=PIXELS; AT(W,req+40)=VIEW_W*VIEW_H*4;
         size=48;
     } else {
-        gpuRect(req+24);
+        AT(W,req+24)=x; AT(W,req+28)=y;
+        AT(W,req+32)=width; AT(W,req+36)=height;
         if(op==0x103) { AT(W,req+44)=1; size=48; }
-        else if(op==0x105) { AT(W,req+48)=1; size=56; }
+        else if(op==0x105) { AT(U,req+40)=4*(y*VIEW_W+x); AT(W,req+48)=1; size=56; }
         else { AT(W,req+40)=1; size=48; }
     }
     AT(U,GPU_CTRL)=req; AT(W,GPU_CTRL+8)=size;
@@ -63,7 +98,28 @@ static int gpuRequest(U op) {
     }
     fence();
     REG(100)=REG(96);
+    if(op==0x108) return AT(W,reply)==0x1102 && AT(W,reply+24)==4 && AT(W,reply+32)>0;
+    if(op==0x207 && (!(AT(W,reply+4)&1) || AT(U,reply+8)!=1)) return 0;
     return AT(W,reply)==0x1100;
+}
+static int gpuRequest(U op) { return gpuRegion(op,0,0,VIEW_W,VIEW_H); }
+// Diagnostic only. Successful context lifetime does not imply a Vulkan ICD.
+U virel_u64_0_probeVenus(void) {
+    U dev=AT(U,GPU_CTRL+768);
+    if(!dev || AT(W,GPU_CTRL+784)!=25) return 0;
+    W count=REG(268);
+    if(count>64) return 0;
+    for(W i=0;i<count;i++) {
+        if(!gpuRegion(0x108,i,0,0,0)) continue;
+        if(!gpuRequest(0x200)) return 1;
+        int blob=gpuRequest(0x10c);
+        int submitted=blob && gpuRequest(0x207);
+        int released=!blob || gpuRequest(0x102);
+        if(!gpuRequest(0x201) || !released) return 2;
+        if(!blob) return 3;
+        return submitted?5:4;
+    }
+    return 0;
 }
 U virel_u64_0_presentView(void) {
     return gpuRequest(0x105) && gpuRequest(0x104);
@@ -81,13 +137,33 @@ U virel_u64_1_surfacePresent(U task) {
         for(U n=0;n<512&&offset<w*h;n++,offset++)
             if(WORD(page+8*n)>0xffffff) return 0;
     }
-    clearWords(PIXELS,VIEW_W*VIEW_H*4);
-    for(U offset=0;offset<w*h;) {
-        U page=messagePage(task,first+offset/512);
-        for(U n=0;n<512&&offset<w*h;n++,offset++)
-            AT(W,PIXELS+4*((offset/w)*VIEW_W+offset%w))=(W)WORD(page+8*n);
+    // The scanout backing also serves as the previous frame. Include
+    // uncovered borders when switching to a smaller client. No guest can
+    // supply a destination offset or read back another client's pixels.
+    U left=VIEW_W,top=VIEW_H,right=0,bottom=0,page=0;
+    for(U row=0;row<VIEW_H;row++) {
+        for(U col=0;col<VIEW_W;col++) {
+            W rgb=0;
+            if(row<h && col<w) {
+                U i=row*w+col;
+                if(!(i%512)) page=messagePage(task,first+i/512);
+                rgb=(W)WORD(page+8*(i%512));
+            }
+            U address=PIXELS+4*(row*VIEW_W+col);
+            if(AT(W,address)==rgb) continue;
+            AT(W,address)=rgb;
+            if(col<left) left=col;
+            if(row<top) top=row;
+            if(col>=right) right=col+1;
+            bottom=row+1;
+        }
     }
-    return virel_u64_0_presentView();
+    if(!right) return 1;
+    if(gpuRegion(0x105,left,top,right-left,bottom-top) &&
+       gpuRegion(0x104,left,top,right-left,bottom-top)) return 1;
+    // Never treat a failed transfer as an already presented frame.
+    AT(U,GPU_CTRL+768)=0;
+    return 0;
 }
 
 U virel_u64_5_paintRect(U x,U y,U w,U h,U color) {

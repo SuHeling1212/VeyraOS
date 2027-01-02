@@ -17,7 +17,7 @@ add('class Registry {','''    private retireOOMStage=0
         }
     }''')
 add('            acl.releaseTarget()','            this.retireOOM(1)')
-add('                this.policy(target).detach(obj,this.system)','                this.retireOOM(2)')
+add('                this.policy(target).detach(victim)','                this.retireOOM(2)')
 add('            this.positions=map.remove(this.positions,string(oid))','            this.retireOOM(3)')
-add('            obj.changed()','            this.retireOOM(4)')
+add('            victim.changed()','            this.retireOOM(4)')
 p.write_text(s)
