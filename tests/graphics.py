@@ -37,6 +37,14 @@ assert(bad)
 assert(s.close() and s.close() and not s.isOpen())
 assert(graphics.eventValue(4294967295)==-1)
 io.println("SDK passed")
+""","""
+import "graphics.vir"
+s=graphics.fullScreen()
+s.fill(1193046)
+assert(s.getPixel(1919,1079)==1193046)
+io.println("fault with live pixels")
+// Shared slot 256 is unmapped even with a full HD pixel window.
+io.println(Shared.load(256*512))
 """]):
         src.write_text(source)
         sp.run([os.environ.get('VIRELC','../repo/virelc'),'--target','arm64-el0',src,'-o',app],check=True)
@@ -112,6 +120,11 @@ io.println("SDK passed")
             tx(control(b'2'))
             assert read()==b'SDK passed'
             assert read()==b'app exited'
+            assert query('.system.memory').startswith(b'Memory memory #')
+            assert query('field nonKernelHeapPages')==baseline
+            tx(control(b'3'))
+            assert read()==b'fault with live pixels'
+            assert read()==b'app rejected'
             assert query('.system.memory').startswith(b'Memory memory #')
             assert query('field nonKernelHeapPages')==baseline
             print('EL0 graphics, isolated surface, input lease and reclamation OK')

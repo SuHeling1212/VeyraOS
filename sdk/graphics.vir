@@ -13,7 +13,7 @@ namespace graphics {
         private w=0
         private h=0
         init(width,height) {
-            if width<1 or width>400 or height<1 or height>256 or math.floor(width)!=width or math.floor(height)!=height {
+            if width<1 or width>1920 or height<1 or height>1080 or math.floor(width)!=width or math.floor(height)!=height {
                 throw "invalid surface dimensions"
             }
             // The message page may already belong to the application's IPC.
@@ -29,7 +29,7 @@ namespace graphics {
             this.h=height
         }
         public func resize(width,height) {
-            if this.first==0 or width<1 or width>400 or height<1 or height>256 or math.floor(width)!=width or math.floor(height)!=height { return false }
+            if this.first==0 or width<1 or width>1920 or height<1 or height>1080 or math.floor(width)!=width or math.floor(height)!=height { return false }
             Shared.store(513,width%256);Shared.store(514,math.floor(width/256))
             Shared.store(515,height%256);Shared.store(516,math.floor(height/256))
             next=CPU.invoke(268)
@@ -46,18 +46,28 @@ namespace graphics {
         private func checkPosition(x,y) {
             if this.first==0 or x<0 or y<0 or x>=this.w or y>=this.h or math.floor(x)!=x or math.floor(y)!=y { throw "invalid pixel position" }
         }
+        private func command(op,x,y,a,b,color) {
+            Shared.store(513,x);Shared.store(514,y)
+            Shared.store(515,a);Shared.store(516,b);Shared.store(517,color)
+            result=CPU.invoke(op)
+            if result==0 { throw "surface command rejected" }
+            return result
+        }
         public func pixel(x,y,color) {
             this.checkPosition(x,y)
             this.checkColor(color)
+            if this.first==257 { this.command(351,x,y,1,1,color);return }
             Shared.store(this.first*512+y*this.w+x,color)
         }
         public func getPixel(x,y) {
             this.checkPosition(x,y)
+            if this.first==257 { return this.command(350,x,y,0,0,0)-1 }
             return Shared.load(this.first*512+y*this.w+x)
         }
         public func fill(color) {
             if this.first==0 { throw "surface closed" }
             this.checkColor(color)
+            if this.first==257 { this.command(351,0,0,this.w,this.h,color);return }
             for (i=0;i<this.w*this.h;i++) { Shared.store(this.first*512+i,color) }
         }
         public func rect(x,y,w,h,color) {
@@ -67,6 +77,13 @@ namespace graphics {
             if left<0 { left=0 }
             top=y
             if top<0 { top=0 }
+            if this.first==257 {
+                right=x+w;bottom=y+h
+                if right>this.w { right=this.w }
+                if bottom>this.h { bottom=this.h }
+                if right>left and bottom>top { this.command(351,left,top,right-left,bottom-top,color) }
+                return
+            }
             for (row=top;row<y+h and row<this.h;row++) {
                 start=this.first*512+row*this.w
                 for (col=left;col<x+w and col<this.w;col++) { Shared.store(start+col,color) }
@@ -78,6 +95,7 @@ namespace graphics {
             this.checkPosition(x,y)
             this.checkPosition(endX,endY)
             this.checkColor(color)
+            if this.first==257 { this.command(353,x,y,endX,endY,color);return }
             dx=endX-x
             dy=endY-y
             sx=1
@@ -98,6 +116,19 @@ namespace graphics {
             this.checkPosition(x+w-1,y+h-1)
             if w<1 or h<1 or #pixels!=w*h { throw "invalid bitmap" }
             for value in pixels { this.checkColor(value) }
+            if this.first==257 {
+                offset=0
+                while offset<#pixels {
+                    col=offset%w
+                    count=w-col
+                    if w==this.w { count=#pixels-offset }
+                    if count>506 { count=506 }
+                    for (k=0;k<count;k++) { Shared.store(518+k,pixels[offset+k]) }
+                    this.command(352,x+col,y+math.floor(offset/w),count,0,0)
+                    offset+=count
+                }
+                return
+            }
             for (r=0;r<h;r++) {
                 start=this.first*512+(y+r)*this.w+x
                 for (c=0;c<w;c++) { Shared.store(start+c,pixels[r*w+c]) }
@@ -131,6 +162,10 @@ namespace graphics {
         public func routedMouse() { return CPU.invoke(274) }
         public func keyboard() { return CPU.invoke(263) }
         public func mouse() { return CPU.invoke(264) }
+    }
+    func fullScreen() {
+        size=CPU.invoke(354)
+        return new Surface(math.floor(size/65536),size%65536)
     }
     // Raw virtio event decoding: zero means no event (including SYN_REPORT).
     func eventType(packet) { return math.floor(packet/281474976710656) }

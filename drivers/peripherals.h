@@ -3,10 +3,26 @@
 #define INPUT_KEY 0x45110000UL
 #define INPUT_PTR 0x45111000UL
 #define GPU_CTRL 0x45112000UL
-#define PIXELS 0x45120000UL
+#define PIXELS WORD(0x45120000UL)
 #define VIEW_W SURFACE_MAX_W
 #define VIEW_H SURFACE_MAX_H
-_Static_assert(PIXELS+VIEW_W*VIEW_H*4<0x45200000UL,"scanout overlaps FDT");
+_Static_assert((VIEW_W*VIEW_H)%1024==0,"full frame page alignment");
+// The old scanout scratch holds only the EL1 pointer. Pin four contiguous
+// identity-mapped extents for the device lifetime, outside all frame grants.
+_Static_assert(VIEW_W*VIEW_H*4<=4*BLOCK,"scanout size");
+static int allocateScanout(void) {
+    for(U i=0;i+4<=EXTENTS;i++) {
+        U k=0;
+        while(k<4 && !EXTENT_OWNER(i+k)) k++;
+        if(k<4) continue;
+        for(k=0;k<4;k++) EXTENT_OWNER(i+k)=0xfffc;
+        PIXELS=POOL+i*BLOCK;
+        clearWords(PIXELS,4*BLOCK);
+        return 1;
+    }
+    AT(U,GPU_CTRL+768)=0;
+    return 0;
+}
 
 static int setupPeripheral(U dev,U queue) {
     clearWords(queue,4096);
@@ -175,7 +191,7 @@ U virel_u64_1_venusReplyWord(U word) {
 }
 U virel_u64_1_pciGPUInit(U ecam) {
     if(AT(U,GPU_CTRL+768)||!pciGpuTransport(ecam)) return 0;
-    clearWords(PIXELS,VIEW_W*VIEW_H*4);
+    if(!allocateScanout()) return 0;
     if(!gpuRequest(0x101) || !gpuRequest(0x106) || !gpuRequest(0x103) ||
        !gpuRequest(0x105) || !gpuRequest(0x104)) return 0;
     return 1;
@@ -185,18 +201,121 @@ U virel_u64_0_scanoutAvailable(void) { return AT(U,GPU_CTRL+768)!=0; }
 U virel_u64_0_presentView(void) {
     return gpuRequest(0x105) && gpuRequest(0x104);
 }
+// Resolve once per span. Both formats are pinned across the EL1 batch.
+static U pixelPage(U s,U i) {
+    U base=SURFACE_BASE(s);
+    if(base!=PACKED) return PHYS(GRANT(s,base+i/512));
+    U table=PIXEL_TABLE(s,i>>19);
+    return table?PHYS(LEAF(table,(i>>10)&511)):0;
+}
+static U readRGB(U addr,U i,int packed) {
+    return packed?AT(W,addr+4*(i%1024)):WORD(addr+8*(i%512));
+}
+static void writeRGB(U addr,U i,int packed,U rgb) {
+    if(packed) AT(W,addr+4*(i%1024))=rgb;
+    else WORD(addr+8*(i%512))=rgb;
+}
+// Command lives in the caller's control page. No guest pointers.
+// 350 read, 351 solid rectangle, 352 contiguous bitmap span, 353 line.
+U virel_u64_2_surfaceDraw(U task,U op) {
+    U s=surfaceSlot(task),m=messagePage(task,1);
+    if(!s||!m||SURFACE_BASE(s)!=PACKED) return 0;
+    U w=SURFACE_W(s),h=SURFACE_H(s),x=WORD(m+8),y=WORD(m+16);
+    if(x>=w||y>=h) return 0;
+    U i=y*w+x,dx=WORD(m+24),dy=WORD(m+32),rgb=WORD(m+40);
+    if(op==350) return readRGB(pixelPage(s,i),i,1)+1;
+    if(op==352) {
+        if(!dx||dx>506||dx>w*h-i) return 0;
+        for(U k=0;k<dx;k++) if(WORD(m+48+8*k)>0xffffff) return 0;
+        for(U k=0;k<dx;k++) writeRGB(pixelPage(s,i+k),i+k,1,WORD(m+48+8*k));
+        return 1;
+    }
+    if(rgb>0xffffff) return 0;
+    if(op==353) {
+        if(dx>=w||dy>=h) return 0;
+        int a=x<dx?dx-x:x-dx,b=y<dy?dy-y:y-dy,e=a-b;
+        int sx=x<dx?1:-1,sy=y<dy?1:-1;
+        for(;;) {
+            i=y*w+x;
+            writeRGB(pixelPage(s,i),i,1,rgb);
+            if(x==dx&&y==dy) return 1;
+            int twice=2*e;
+            if(twice>-b) { e-=b;x+=sx; }
+            if(twice<a) { e+=a;y+=sy; }
+        }
+    }
+    if(op!=351||!dx||!dy||dx>w-x||dy>h-y) return 0;
+    if(!x&&!y&&dx==w&&dy==h&&w==VIEW_W&&h==VIEW_H) {
+        U pair=rgb|(rgb<<32);
+        for(U k=0;k<SURFACE_COUNT(s);k++) {
+            U addr=pixelPage(s,k*1024);
+            for(U n=0;n<4096;n+=8) WORD(addr+n)=pair;
+        }
+        return 1;
+    }
+    for(U r=0;r<dy;r++) {
+        U j=i+r*w,end=j+dx;
+        while(j<end) {
+            U addr=pixelPage(s,j);
+            do { writeRGB(addr,j,1,rgb);j++; } while(j<end&&j%1024);
+        }
+    }
+    return 1;
+}
+static U flushDamage(U left,U top,U right,U bottom) {
+    if(!right) return 1;
+    if(gpuRegion(0x105,left,top,right-left,bottom-top) &&
+       gpuRegion(0x104,left,top,right-left,bottom-top)) return 1;
+    // Never treat a failed transfer as an already presented frame.
+    AT(U,GPU_CTRL+768)=0;
+    return 0;
+}
+
 // Called only at a kernel quiescence point. Check every user pixel before
 // changing the scanout; never consume an arbitrary EL0 pointer.
 U virel_u64_1_surfacePresent(U task) {
     U s=surfaceSlot(task);
     if(!s||!AT(U,GPU_CTRL+768)||!SURFACE_COUNT(s)) return 0;
     U w=SURFACE_W(s),h=SURFACE_H(s),first=SURFACE_BASE(s);
-    if(!w||w>VIEW_W||!h||h>VIEW_H||first<4||first+SURFACE_COUNT(s)>257||SURFACE_COUNT(s)!=(w*h+511)/512) return 0;
+    int packed=first==PACKED;
+    U span=packed?1024:512;
+    if(!w||w>VIEW_W||!h||h>VIEW_H||first<4||(!packed&&first+SURFACE_COUNT(s)>257)||
+       SURFACE_COUNT(s)!=(w*h+span-1)/span) return 0;
+    U scan=PIXELS;
+    if(packed&&w==VIEW_W&&h==VIEW_H) {
+        // Full rows and page boundaries are pair aligned. Validate the
+        // complete frame before mutation, then coalesce dirty pixel pairs.
+        for(U k=0;k<SURFACE_COUNT(s);k++) {
+            U addr=pixelPage(s,k*1024),invalid=0;
+            if(!addr) return 0;
+            for(U n=0;n<4096;n+=8) invalid|=WORD(addr+n);
+            if(invalid&0xff000000ff000000UL) return 0;
+        }
+        U l=w,t=h,r=0,b=0,src=0;
+        for(U y=0;y<h;y++) {
+            U firstDirty=w,end=0;
+            for(U x=0;x<w;x+=2) {
+                U index=y*w+x;
+                if(!(index%1024)) src=pixelPage(s,index);
+                U pair=WORD(src+4*(index%1024)),dst=scan+4*index;
+                if(WORD(dst)==pair) continue;
+                WORD(dst)=pair;
+                if(!end) firstDirty=x;
+                end=x+2;
+            }
+            if(!end) continue;
+            if(firstDirty<l) l=firstDirty;
+            if(end>r) r=end;
+            if(!b) t=y;
+            b=y+1;
+        }
+        return flushDamage(l,t,r,b);
+    }
     for(U offset=0;offset<w*h;) {
-        U page=messagePage(task,first+offset/512);
-        if(!page) return 0;
-        for(U n=0;n<512&&offset<w*h;n++,offset++)
-            if(WORD(page+8*n)>0xffffff) return 0;
+        U addr=pixelPage(s,offset);
+        if(!addr) return 0;
+        for(U n=0;n<span&&offset<w*h;n++,offset++)
+            if(readRGB(addr,n,packed)>0xffffff) return 0;
     }
     // The scanout backing also serves as the previous frame. Include
     // uncovered borders when switching to a smaller client. No guest can
@@ -207,10 +326,10 @@ U virel_u64_1_surfacePresent(U task) {
             W rgb=0;
             if(row<h && col<w) {
                 U i=row*w+col;
-                if(!(i%512)) page=messagePage(task,first+i/512);
-                rgb=(W)WORD(page+8*(i%512));
+                if(!(i%span)) page=pixelPage(s,i);
+                rgb=readRGB(page,i,packed);
             }
-            U address=PIXELS+4*(row*VIEW_W+col);
+            U address=scan+4*(row*VIEW_W+col);
             if(AT(W,address)==rgb) continue;
             AT(W,address)=rgb;
             if(col<left) left=col;
@@ -219,16 +338,11 @@ U virel_u64_1_surfacePresent(U task) {
             bottom=row+1;
         }
     }
-    if(!right) return 1;
-    if(gpuRegion(0x105,left,top,right-left,bottom-top) &&
-       gpuRegion(0x104,left,top,right-left,bottom-top)) return 1;
-    // Never treat a failed transfer as an already presented frame.
-    AT(U,GPU_CTRL+768)=0;
-    return 0;
+    return flushDamage(left,top,right,bottom);
 }
 
 U virel_u64_5_paintRect(U x,U y,U w,U h,U color) {
-    if(x>=VIEW_W || y>=VIEW_H || w>VIEW_W-x || h>VIEW_H-y || color>0xffffff) return 0;
+    if(!AT(U,GPU_CTRL+768)||x>=VIEW_W || y>=VIEW_H || w>VIEW_W-x || h>VIEW_H-y || color>0xffffff) return 0;
     for(U row=y;row<y+h;row++)
         for(U col=x;col<x+w;col++) AT(W,PIXELS+4*(row*VIEW_W+col))=color;
     return 1;
@@ -238,7 +352,7 @@ U virel_u64_1_peripheralInit(U dev) {
     if(REG(0)!=0x74726976 || REG(4)!=2) return 0;
     if(REG(8)==16) {
         if(AT(U,GPU_CTRL+768) || !setupPeripheral(dev,GPU_CTRL)) return 0;
-        clearWords(PIXELS,VIEW_W*VIEW_H*4);
+        if(!allocateScanout()) return 0;
         if(!gpuRequest(0x101) || !gpuRequest(0x106) || !gpuRequest(0x103) ||
            !virel_u64_0_presentView()) return 0;
         return 3;
@@ -282,7 +396,7 @@ U virel_u64_1_inputEvent(U kind) {
 
 // Caller supplies a five-bit row mask per line, least significant row first.
 U virel_u64_5_paintGlyph(U x,U y,U mask,U scale,U color) {
-    if(!scale || scale>2 || x>VIEW_W-5*scale || y>VIEW_H-7*scale || color>0xffffff) return 0;
+    if(!AT(U,GPU_CTRL+768)||!scale || scale>2 || x>VIEW_W-5*scale || y>VIEW_H-7*scale || color>0xffffff) return 0;
     for(U row=0;row<7;row++,mask>>=5)
         for(U col=0;col<5;col++)
             if(mask&(16UL>>col))
@@ -301,15 +415,19 @@ U virel_u64_8_surfaceBlit(U dest,U source,U dx,U dy,U sx,U sy,U width,U height) 
     if(dx>=dw||dy>=dh||sx>=sw||sy>=sh||width>dw-dx||height>dh-dy||width>sw-sx||height>sh-sy) return 0;
     // Entire rectangle is checked first, so an invalid last pixel cannot
     // leave a partially mutated destination.
-    for(U y=0;y<height;y++) for(U x=0;x<width;x++) {
-        U from=(sy+y)*sw+sx+x,to=(dy+y)*dw+dx+x;
-        U fp=messagePage(source,SURFACE_BASE(s)+from/512),tp=messagePage(dest,SURFACE_BASE(d)+to/512);
-        if(!fp||!tp||WORD(fp+8*(from%512))>0xffffff) return 0;
-    }
-    for(U y=0;y<height;y++) for(U x=0;x<width;x++) {
-        U from=(sy+y)*sw+sx+x,to=(dy+y)*dw+dx+x;
-        U fp=messagePage(source,SURFACE_BASE(s)+from/512),tp=messagePage(dest,SURFACE_BASE(d)+to/512);
-        WORD(tp+8*(to%512))=WORD(fp+8*(from%512));
+    int src=SURFACE_BASE(s)==PACKED,dst=SURFACE_BASE(d)==PACKED;
+    for(int copy=0;copy<2;copy++) for(U y=0;y<height;y++) {
+        U i=(sy+y)*sw+sx,j=(dy+y)*dw+dx,end=i+width;
+        while(i<end) {
+            U fp=pixelPage(s,i),tp=pixelPage(d,j);
+            if(!fp||!tp) return 0;
+            do {
+                U color=readRGB(fp,i,src);
+                if(color>0xffffff) return 0;
+                if(copy) writeRGB(tp,j,dst,color);
+                i++;j++;
+            } while(i<end&&i%512&&j%512);
+        }
     }
     return 1;
 }

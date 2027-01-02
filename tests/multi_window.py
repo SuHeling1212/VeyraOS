@@ -23,7 +23,7 @@ import "graphics.vir"
 s=new graphics.Surface(8,8)
 id=s.id()
 s.fill(255)
-assert(not s.resize(401,2))
+assert(not s.resize(1921,2))
 assert(s.getPixel(0,0)==255)
 assert(s.resize(40,32) and s.id()==id and s.getPixel(0,0)==0)
 s.fill(16711680)
@@ -60,6 +60,7 @@ while true {
     if key!=0 {
         assert(graphics.eventCode(key)==48)
         io.println("green input verified")
+        assert(s.resize(1920,1080))
         s.pixel(0,0,1193046)
         while true { CPU.invoke(1001) }
     }
@@ -87,7 +88,17 @@ import "graphics.vir"
 import "windows.vir"
 import "vulkan.vir"
 import "applications.vir"
-screen=new graphics.Surface(128,112)
+screen=graphics.fullScreen()
+assert(screen.width()==1920 and screen.height()==1080)
+sid=screen.id()
+assert(screen.resize(128,112) and screen.resize(1920,1080) and screen.id()==sid)
+assert(not screen.resize(1920,1081))
+start=CPU.invoke(8)
+for (n=0;n<5;n++) {
+    screen.fill(1122867+n)
+    assert(screen.present())
+}
+io.println("five full frames ms "+string(CPU.invoke(8)-start))
 wm=new windows.Manager(screen)
 a=applications.launchNamed("red")
 b=applications.launchNamed("green")
@@ -122,6 +133,16 @@ assert(wm.hit(22,22)==red and screen.getPixel(22,22)==16711680)
 assert(wm.place(red,-5,-5) and wm.draw(1122867))
 assert(screen.getPixel(0,0)==16711680)
 assert(wm.place(red,5,5) and wm.bringFront(green) and wm.draw(1122867))
+screen.rect(-12,-12,16,16,16776960)
+screen.rect(1916,1076,16,16,65535)
+screen.pixel(1919,0,16711935)
+screen.pixel(0,1079,16777215)
+screen.line(900,540,1020,540,16711680)
+screen.bitmap(1022,512,4,1,[1,2,3,4])
+screen.bitmap(1918,539,2,2,[255,65280,16711680,0])
+screen.pixel(0,540,1193046)
+assert(screen.getPixel(1919,539)==65280 and screen.getPixel(0,540)==1193046)
+assert(screen.present())
 io.println("multi-window frame ready")
 while wm.focus()!=red { wm.pollInput();CPU.invoke(1001) }
 io.println("red focus ready")
@@ -171,6 +192,19 @@ io.println("multi-window cleanup complete")
             if "return" in result:
                 raw=pic.read_bytes()
                 assert bytes.fromhex("ff0000")*8 in raw and bytes.fromhex("00ff00")*8 in raw, result
+                header=b"P6\n1920 1080\n255\n"
+                assert raw.startswith(header) and len(raw)==len(header)+1920*1080*3
+                def check(x,y,c):
+                    pos=len(header)+3*(y*1920+x)
+                    assert raw[pos:pos+3]==c.to_bytes(3,"big"),(x,y,raw[pos:pos+3],c)
+                for pos in [(0,0,0xffff00),(3,3,0xffff00),(4,3,0x112233),
+                            (1919,0,0xff00ff),(0,1079,0xffffff),(1919,1079,0xffff),
+                            (1915,1079,0x112233),(960,540,0xff0000),(1918,539,255),
+                            (1919,539,65280),(0,540,0x123456),(1918,540,0xff0000),
+                            (1919,540,0),(10,10,0xff0000),(52,52,0xff00)]:
+                    check(*pos)
+                for i in range(4): check(1022+i,512,i+1)
+                Path("build/fullhd.ppm").write_bytes(raw)
                 print("Real scanout screenshot",len(raw),"bytes")
             else:
                 assert venus and "surface" in str(result).lower(),result

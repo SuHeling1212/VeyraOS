@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as tmp:
                         time.sleep(.15)
                         qmp("screendump",filename=str(path))
                         image=path.read_bytes()
-                        if b'400 256' in image[:80] and len(set(image[-307200:]))>10 and image!=prev:
+                        if b'1920 1080' in image[:80] and len(set(image[-6220800:]))>10 and image!=prev:
                             print(name,len(image),flush=True)
                             return image
                     raise AssertionError(name+" unchanged")

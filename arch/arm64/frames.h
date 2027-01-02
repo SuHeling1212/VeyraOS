@@ -91,15 +91,57 @@ U virel_u64_3_frameRevoke(U task,U n,U id) {
 
 // One owned off-screen pixel surface per process leader. Frames come from
 // the ordinary physical pool; no storage is reserved per process. The caller
-// receives a contiguous range of otherwise-unused shared-page slots.
+// of the legacy small format receives a contiguous range of otherwise-unused shared-page slots.
 // 64 bits per pixel in the EL0 Shared ABI, low 24 bits are RGB.
-#define SURFACE_MAX_W 400UL
-#define SURFACE_MAX_H 256UL
+#define SURFACE_MAX_W 1920UL
+#define SURFACE_MAX_H 1080UL
 #define SURFACE_BASE(s) WORD(CONTEXT(s)+1120)
 #define SURFACE_W(s) WORD(CONTEXT(s)+1128)
 #define SURFACE_H(s) WORD(CONTEXT(s)+1136)
 #define SURFACE_COUNT(s) WORD(CONTEXT(s)+1144)
-_Static_assert((SURFACE_MAX_W*SURFACE_MAX_H+511)/512<=253,"surface frame staging budget");
+// L2 96..99 follow the managed heap and precede sparse storage.
+// 257 is a format tag outside the Shared page namespace.
+#define PACKED 257UL
+#define PIXEL_TABLE(s,k) WORD(SLOT(s)+8*(96+(k)))
+_Static_assert(SURFACE_MAX_W*SURFACE_MAX_H<=4*512*1024,"pixel VA");
+static int packedSize(U w,U h) { return w>400 || h>256; }
+static void releasePixels(U s) {
+    U retired[4];
+    for(U i=0;i<4;i++) {
+        retired[i]=PIXEL_TABLE(s,i);
+        PIXEL_TABLE(s,i)=0;
+    }
+    invalidate();
+    for(U i=0;i<4;i++) releaseTable(retired[i]);
+}
+U virel_u64_1_surfaceClose(U task);
+// Stage detached page tables. Nothing becomes accessible until all pages
+// exist. Close performs break-before-make while the scheduler is quiescent.
+static U replacePixels(U task,U s,U w,U h) {
+    U tables[4]={0},count=(w*h+1023)/1024;
+    for(U i=0;i<count;i++) {
+        U k=i/512;
+        if(!tables[k]) {
+            U t=takePage();
+            if(!t) goto fail;
+            tables[k]=t|3;
+        }
+        U addr=takePage();
+        if(!addr) goto fail;
+        LEAF(tables[k],i%512)=addr|DATA_PTE;
+    }
+    if(!virel_u64_1_surfaceClose(task)) goto fail;
+    for(U k=0;k<4;k++) PIXEL_TABLE(s,k)=tables[k];
+    SURFACE_BASE(s)=PACKED;
+    SURFACE_COUNT(s)=count;
+    SURFACE_W(s)=w;
+    SURFACE_H(s)=h;
+    invalidate();
+    return PACKED;
+fail:
+    for(U k=0;k<4;k++) releaseTable(tables[k]);
+    return 0;
+}
 static U surfaceSlot(U task) {
     U s=taskSlot(task);
     return s&&!WORD(CONTEXT(s)+872)?s:0;
@@ -107,6 +149,7 @@ static U surfaceSlot(U task) {
 U virel_u64_3_surfaceOpen(U task,U width,U height) {
     U s=surfaceSlot(task);
     if(!s||SURFACE_COUNT(s)||!width||width>SURFACE_MAX_W||!height||height>SURFACE_MAX_H) return 0;
+    if(packedSize(width,height)) return replacePixels(task,s,width,height);
     U count=(width*height+511)/512,first=0,run=0;
     // Keep the three existing message/network control slots available.
     for(U n=4;n<=256;n++) {
@@ -143,6 +186,11 @@ U virel_u64_1_surfaceClose(U task) {
     if(!s) return 0;
     U count=SURFACE_COUNT(s),first=SURFACE_BASE(s);
     if(!count) return 1; // idempotent cleanup
+    if(first==PACKED) {
+        releasePixels(s);
+        SURFACE_BASE(s)=SURFACE_COUNT(s)=SURFACE_W(s)=SURFACE_H(s)=0;
+        return 1;
+    }
     U ids[253];
     if(count>253||first<4||first+count>257) return 0;
     for(U i=0;i<count;i++) {
@@ -162,8 +210,18 @@ U virel_u64_3_surfaceResize(U task,U width,U height) {
     U s=surfaceSlot(task);
     if(!s||!SURFACE_COUNT(s)||!width||width>SURFACE_MAX_W||!height||height>SURFACE_MAX_H) return 0;
     U old=SURFACE_COUNT(s),first=SURFACE_BASE(s),count=(width*height+511)/512;
-    if(old>253||first<4||first+old>257) return 0;
     if(width==SURFACE_W(s)&&height==SURFACE_H(s)) return first;
+    if(packedSize(width,height)) return replacePixels(task,s,width,height);
+    if(first==PACKED) {
+        // Legacy open only publishes metadata on success. Its mappings are
+        // disjoint from the old pixel window, so rollback needs no remap.
+        SURFACE_COUNT(s)=0;
+        U next=virel_u64_3_surfaceOpen(task,width,height);
+        if(next) releasePixels(s);
+        else SURFACE_COUNT(s)=old;
+        return next;
+    }
+    if(old>253||first<4||first+old>257) return 0;
     U oldids[253],newids[253];
     for(U i=0;i<old;i++) {
         U index=FRAME_KEY(s,first+i);

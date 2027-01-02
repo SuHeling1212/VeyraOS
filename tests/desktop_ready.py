@@ -125,7 +125,7 @@ assert(s.close())
                 assert read(vm)==b'desktop substrate shutdown'
                 assert read(vm)==b'app exited'
                 assert query(vm,'.system.memory').startswith(b'Memory memory #')
-                assert query(vm,'field nonKernelHeapPages')==b'0'
+                assert query(vm,'field nonKernelHeapPages')==b'2048'  # only the pinned 8 MiB scanout
                 print('pinned auto-start, named grants, two native GUI instances, compositor, native language, route, termination and zero page leak OK')
             finally:signal.alarm(0);vm.terminate()
     finally:

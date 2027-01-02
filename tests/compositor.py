@@ -122,7 +122,7 @@ io.println("outsider denied")
             signal_app(1,b'app exited')
             signal_app(0,b'app exited')
             assert query('.system.memory').startswith(b'Memory memory #')
-            assert query('field nonKernelHeapPages')==b'0'
+            assert query('field nonKernelHeapPages')==b'2048'  # only the pinned 8 MiB scanout
             print('two independent rendered surfaces, private composition, routed input, revoke and cleanup OK')
         finally:
             signal.alarm(0);vm.terminate()

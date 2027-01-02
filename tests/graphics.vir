@@ -15,7 +15,7 @@ for (i=0;i<64000;i++) {
 assert(CPU.invoke(261)==0 and CPU.invoke(263)==0 and CPU.invoke(264)==0)
 io.println(CPU.invoke(7))
 CPU.invoke(3)
-assert(CPU.invoke(265)==400*65536+256)
+assert(CPU.invoke(265)==1920*65536+1080)
 assert(CPU.invoke(261)==1)
 Shared.store(base*512+63999,16777216)
 assert(CPU.invoke(261)==0)

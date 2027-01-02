@@ -62,7 +62,7 @@ namespace windows {
         public func focus() { return this.active }
         public func place(id,x,y) {
             i=this.index(id)
-            if i<0 or math.floor(x)!=x or math.floor(y)!=y or x< -400 or x>400 or y< -256 or y>256 { return false }
+            if i<0 or math.floor(x)!=x or math.floor(y)!=y or x< -this.output.width() or x>this.output.width() or y< -this.output.height() or y>this.output.height() { return false }
             this.layers[i].x=x;this.layers[i].y=y
             return true
         }

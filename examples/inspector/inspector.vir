@@ -4,7 +4,7 @@ import "devices.vir"
 import "objects.vir"
 
 canvas=new graphics.Surface(400,256)
-if devices.displaySize()!=400*65536+256 { throw "display lease unavailable" }
+if devices.displaySize()!=1920*65536+1080 { throw "display lease unavailable" }
 font=new ui.Font()
 path=[1]
 selected=0

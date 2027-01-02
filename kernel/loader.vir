@@ -558,7 +558,7 @@ class Jobs {
         return 0
     }
     private func openSurface(job,width,height) {
-        if job.surface.exists() or width<1 or width>400 or height<1 or height>256 { return 0 }
+        if job.surface.exists() or width<1 or width>1920 or height<1 or height>1080 { return 0 }
         reg=this.registry
         admin=reg.root()
         entries=reg.launchEntries()
@@ -611,6 +611,7 @@ class Jobs {
     private func graphicsOp(t,op) {
         job=t.job
         if t.context!=job.context or job.closing { return 0 }
+        if op==354 { return 1920*65536+1080 }
         if op==260 or op==268 {
             if not job.messageReady() { return 0 }
             w=native.messageRead(job.context,1)
@@ -631,6 +632,7 @@ class Jobs {
         }
         own=job.surface
         if not own.exists() or not own.active { return 0 }
+        if op>=350 and op<=353 { return native.surfaceDraw(job.context,op) }
         // Clients explicitly opt in to the current compositor, identified
         // by a live Process OID. No authority is inferred from a name/slot.
         if op==266 { return this.registry.id(own) }
@@ -681,7 +683,7 @@ class Jobs {
                 dx=fieldInteger(fields[1]); dy=fieldInteger(fields[2])
                 sx=fieldInteger(fields[3]); sy=fieldInteger(fields[4])
                 w=fieldInteger(fields[5]); h=fieldInteger(fields[6])
-                if dx<0 or dy<0 or sx<0 or sy<0 or w<=0 or h<=0 or dx>400 or sx>400 or dy>256 or sy>256 or w>400 or h>256 { return 0 }
+                if dx<0 or dy<0 or sx<0 or sy<0 or w<=0 or h<=0 or dx>1920 or sx>1920 or dy>1080 or sy>1080 or w>1920 or h>1080 { return 0 }
                 return native.surfaceBlit(job.context,client.context,dx,dy,sx,sy,w,h)
             }
             if op==272 and #fields==3 {
@@ -694,7 +696,7 @@ class Jobs {
         if op==261 { return native.surfacePresent(job.context) }
         if op==263 { return native.inputEvent(1) }
         if op==264 { return native.inputEvent(2) }
-        if op==265 { return 400*65536+256 }
+        if op==265 { return 1920*65536+1080 }
         return 0
     }
     private func application(i) {
@@ -1455,7 +1457,7 @@ class Jobs {
             try { result=this.namedOp(t,op,screen,space) } catch failure { result=0 }
             t.answer(result);return
         }
-        if op>=260 and op<=275 {
+        if (op>=260 and op<=275) or (op>=350 and op<=354) {
             result=0
             try { result=this.graphicsOp(t,op) } catch failure { result=0 }
             t.answer(result)
