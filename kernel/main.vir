@@ -97,12 +97,23 @@ if netNode.exists() {
     assert(tree.bind(root,network,"eth0",netNode))
     assert(tree.bind(root,network,"udp",udpNode))
 }
+moduleDirectory=null(ModuleDirectory)
 if moduleStatus==1 {
-    moduleDirectory=registry.create("modules")
+    moduleDirectory=new ModuleDirectory(root)
+    registry.adopt(moduleDirectory)
     assert(tree.bind(root,systemNode,"modules",moduleDirectory))
-    assert(tree.bind(root,moduleDirectory,"queue",registry.adopt(new KernelModule("queue"))))
-    assert(tree.bind(root,moduleDirectory,"input",registry.adopt(new KernelModule("input"))))
-    io.println("VKM input live")
+    for (moduleSlot=1;moduleSlot<=native.moduleInfo(0,0);moduleSlot++) {
+        moduleId=native.moduleInfo(moduleSlot,0)
+        moduleName="m"+string(moduleId)
+        if moduleId==1 { moduleName="input" }
+        if moduleId==2 { moduleName="queue" }
+        descriptor=registry.adopt(new KernelModule(moduleName,moduleSlot))
+        binaryView=new Binary("binary",array.fill(0,0))
+        binaryView.attachBootImage(moduleSlot)
+        assert(tree.bind(root,moduleDirectory,moduleName,descriptor))
+        assert(tree.bind(root,descriptor,"binary",registry.adopt(binaryView)))
+    }
+    io.println("VKM catalog live")
 }
 peripherals=new Peripherals()
 if detected { peripherals.discover(board.ports,registry,tree,hardware,board.pcie) }

@@ -1,0 +1,21 @@
+if moduleStatus==1 {
+    testInput=tree.lookup(root,".system.modules.input")
+    testQueue=tree.lookup(root,".system.modules.queue")
+    testImage=tree.lookup(root,".system.modules.input.binary")
+    assert(testInput.type()=="KernelModule" and testQueue.type()=="KernelModule")
+    assert(testImage.type()=="Binary")
+    assert(not registry.policy(testImage).allows(testInput,1))
+    assert(not registry.policy(testInput).allows(testQueue,4))
+    testHead=testImage.readOctets(0,4)
+    assert(not testImage.replaceOctets(array.fill(1,0)))
+    assert(not moduleDirectory.setLoaded(testInput,1,false))
+    assert(not moduleDirectory.setLoaded(root,2,false))
+    assert(moduleDirectory.setLoaded(root,1,false))
+    assert(moduleDirectory.setLoaded(root,2,false))
+    assert(moduleDirectory.setLoaded(root,1,true))
+    assert(native.moduleCycle()==1)
+    assert(testImage.readOctets(0,4)==testHead)
+    io.println("VKM rebound")
+    while native.inputEvent(1)!=281603825729537 { }
+    io.println("VKM key A received")
+}

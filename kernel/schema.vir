@@ -33,6 +33,17 @@ class Data extends . {
 }
 class Binary extends Data {
     private raw=[]
+    // A sealed boot image is a read-only Binary view. It has no authority
+    // to load code. A restored copy is ordinary data with no module binding.
+    private bootSlot=0
+    private bootLength=0
+    func attachBootImage(slot) {
+        assert(this.bootSlot==0 and #this.raw==0 and slot>0)
+        length=native.moduleInfo(slot,3)
+        assert(length>0 and length<=65535)
+        this.bootSlot=slot
+        this.bootLength=length
+    }
     init(name,bytes) {
         super(name)
         if not this.assignOctets(bytes) { throw "binary too long" }
@@ -48,15 +59,26 @@ class Binary extends Data {
         if this.raw!=data { this.raw=data; this.changed() }
         return true
     }
-    public func replaceOctets(bytes) { return this.assignOctets(bytes) }
-    public func byteLength() { return #this.raw }
+    public func replaceOctets(bytes) {
+        if this.bootSlot!=0 { return false }
+        return this.assignOctets(bytes)
+    }
+    public func byteLength() {
+        if this.bootSlot!=0 { return this.bootLength }
+        return #this.raw
+    }
     public func readOctets(offset,count) {
-        if offset<0 or count<0 or math.floor(offset)!=offset or math.floor(count)!=count or offset>#this.raw or count>#this.raw-offset { throw "binary range" }
+        length=this.byteLength()
+        if offset<0 or count<0 or math.floor(offset)!=offset or math.floor(count)!=count or offset>length or count>length-offset { throw "binary range" }
         copy=array.fill(count,0)
-        for (i=0;i<count;i++) { copy[i]=this.raw[offset+i] }
+        if this.bootSlot!=0 {
+            for (i=0;i<count;i++) { copy[i]=native.moduleByte(this.bootSlot,offset+i) }
+        } else {
+            for (i=0;i<count;i++) { copy[i]=this.raw[offset+i] }
+        }
         return copy
     }
-    public func octets() { return this.readOctets(0,#this.raw) }
+    public func octets() { return this.readOctets(0,this.byteLength()) }
 }
 class Number extends Data {
     private scalar=0

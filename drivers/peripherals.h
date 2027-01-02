@@ -74,7 +74,7 @@ static int gpuExchange(W size,U op) {
 }
 static int gpuRegion(U op,U x,U y,U width,U height) {
     U dev=AT(U,GPU_CTRL+768);
-    U req=GPU_CTRL+1024,reply=GPU_CTRL+3072;
+    U req=GPU_CTRL+1024;
     if(!dev) return 0;
     clearWords(req,3072);
     AT(W,req)=op;
@@ -354,11 +354,48 @@ U virel_u64_0_moduleBoot(void) {
 #ifdef VEYRA_VKM
     vkPrepare();
     if(!vkLoad()) return 2;
-    if(!vkClaim(VK_LIVE,VK_BUSY) || vkStop(2)) return 2;
-    vkPublish(VK_LIVE);
-    if(!vkClaim(VK_LIVE,VK_LIVE+1) || vkUnload()) return 2;
-    vkPublish(VK_LIVE);
+    // The signed image directory remains immutable across hot reloads.
+    WORD(VK_STATE+8)=VK_GRAPH->count;
     return 1;
+#else
+    return 0;
+#endif
+}
+// EL1-only object projection. Export metadata and code bytes, never pointers.
+// Reads use the immutable staging pages even when runtime pages are unmapped.
+U virel_u64_2_moduleInfo(U slot,U field) {
+#ifdef VEYRA_VKM
+    U count=WORD(VK_STATE+8);
+    if(count>VK_MAX) return 0;
+    if(!slot) return field==0?count:0;
+    if(slot>count) return 0;
+    const volatile U *h=(const volatile U *)VK_IMAGE(slot);
+    if(field==0) return h[3];
+    if(field==1) return h[1];
+    if(field==2) return h[1]==2?1:h[4];
+    if(field==3) return h[5];
+    if(field==4) return h[1]==2?(h[4]!=0):h[14];
+    if(field>=5 && field<21) {
+        if(h[1]==2) return field==5?h[4]:(field==6 && h[4]?1:0);
+        return h[16+field-5];
+    }
+#endif
+    return 0;
+}
+U virel_u64_2_moduleByte(U slot,U offset) {
+#ifdef VEYRA_VKM
+    if(slot && slot<=VK_MAX && offset<virel_u64_2_moduleInfo(slot,3)) {
+        U image=VK_IMAGE(slot);
+        return AT(B,image+(WORD(image+8)==2?112:256)+offset);
+    }
+#endif
+    return 256;
+}
+// Kernel-only entry. The object authority check precedes this transition.
+U virel_u64_2_moduleSet(U id,U enabled) {
+#ifdef VEYRA_VKM
+    if(!id || id>0xffffffffUL || enabled>1 || !WORD(VK_STATE+8)) return 0;
+    return enabled?vkEnable(id):vkDisable(id);
 #else
     return 0;
 #endif
@@ -367,8 +404,12 @@ U virel_u64_0_moduleCycle(void) {
 #ifdef VEYRA_VKM
     if(!AT(U,INPUT_KEY+768) || !AT(U,INPUT_PTR+768)) return 0;
     U key=AT(U,INPUT_KEY+768),ptr=AT(U,INPUT_PTR+768);
+    if(!vkClaim(VK_LIVE,VK_LIVE+1) || vkUnload() || vkDisable(1)) return 0;
+    vkPublish(VK_LIVE);
+    if(vkDisable(2) || !vkDisable(1) || vkCall(4,1) || !vkEnable(1)) return 0;
+    if(AT(U,INPUT_KEY+768)!=key || AT(U,INPUT_PTR+768)!=ptr) return 0;
     if(!vkUnload() || vkCall(4,1) || !vkLoad()) return 0;
-    return vkCall(3,key)==1 && vkCall(3,ptr)==2;
+    return AT(U,INPUT_KEY+768)==key && AT(U,INPUT_PTR+768)==ptr;
 #else
     return 0;
 #endif

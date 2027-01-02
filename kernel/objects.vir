@@ -200,9 +200,35 @@ class Execution extends . {
 class System extends . {
     init(name) { super(name) }
 }
+// Directory access alone never grants EL1 execution or lifecycle authority.
+class ModuleDirectory extends System {
+    private authority=null(.)
+    init(root) { super("modules"); this.authority=root }
+    func setLoaded(by,id,enabled) {
+        if not by.exists() or by!=this.authority or not this.sameRegistry(by) { return false }
+        if id<1 or id>4294967295 or math.floor(id)!=id { return false }
+        flag=0
+        if enabled { flag=1 }
+        return native.moduleSet(id,flag)==1
+    }
+    public func persistentActor() { return false }
+}
 class KernelModule extends System {
-    init(name) { super(name) }
-    public func abiVersion() { return 2 }
+    private bootSlot=0
+    init(name,slot) { super(name); this.bootSlot=slot }
+    public func abiVersion() { return native.moduleInfo(this.bootSlot,1) }
+    public func archivedFields() {
+        parts=["id","number",string(native.moduleInfo(this.bootSlot,0)),
+               "abi","number",string(this.abiVersion()),
+               "version","number",string(native.moduleInfo(this.bootSlot,2)),
+               "bytes","number",string(native.moduleInfo(this.bootSlot,3))]
+        for (k=0;k<native.moduleInfo(this.bootSlot,4);k++) {
+            parts=array.append(parts,"requires"+string(native.moduleInfo(this.bootSlot,5+2*k)))
+            parts=array.append(parts,"number")
+            parts=array.append(parts,string(native.moduleInfo(this.bootSlot,6+2*k)))
+        }
+        return parts
+    }
     public func persistentActor() { return false }
 }
 class Root extends System {

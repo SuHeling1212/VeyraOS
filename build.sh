@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")"
 mkdir -p build
 vkm_flag=
-if test "${VEYRA_VKM:-0}" = 1; then vkm_flag="-DVEYRA_VKM -mno-outline-atomics"; fi
+if test "${VEYRA_VKM:-0}" = 1; then vkm_flag="-DVEYRA_VKM -mno-outline-atomics -fno-jump-tables -fno-tree-switch-conversion"; fi
 ram=${VEYRA_RAM_MIB:-512}
 # Both modes pass the complete acceptance matrix; automatic physical page
 # management is the default, with the fixed legacy heap available explicitly.
@@ -46,7 +46,7 @@ if test "${VEYRA_VKM_TEST:-0}" = 1; then
     test "${VEYRA_VKM:-0}" = 1 && test "$entry" = kernel/main.vir || exit 2
     mkdir -p build/check
     cp kernel/*.vir build/check/
-    sed -i 's|// VKM test cycle|if moduleStatus==1 { assert(native.moduleCycle()==1); io.println("VKM rebound"); while native.inputEvent(1)!=281603825729537 { }; io.println("VKM key A received") }|' build/check/main.vir
+    sed '/^\/\/ VKM test cycle/r tests/vkm.vir' kernel/main.vir >build/check/main.vir
     entry=build/check/main.vir
 fi
 if test "${VEYRA_PRESSURE:-0}" = 1; then

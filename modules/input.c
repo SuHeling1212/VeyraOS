@@ -1,3 +1,4 @@
+#include "abi.h"
 // Freestanding AAPCS64, no static storage. All queue state belongs to EL1.
 typedef unsigned long U;
 typedef unsigned int W;
@@ -24,7 +25,8 @@ static int stop(U q) {
     }
     return 0;
 }
-U vkm_init(void) {
+U vkm_init(const VkImport *imports,U count) {
+    if(count!=1 || imports[0].id!=2 || !imports[0].first || !imports[0].second) return 0;
     return !AT(U,INPUT_KEY+768) && !AT(U,INPUT_PTR+768);
 }
 U vkm_exit(void) {

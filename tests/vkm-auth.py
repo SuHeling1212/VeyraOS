@@ -17,7 +17,15 @@ with tempfile.TemporaryDirectory() as tmp:
         image.write_bytes(bytes([i])*116)
     subprocess.run(["sh","modules/sign.sh",*images],check=True,
                    env=dict(os.environ,VEYRA_VKM_PRIVATE_KEY=str(key)))
-    assert len(prepare(root,pub,images)) == 8
+    loaded = prepare(root,pub,images)
+    assert len(loaded)==10 and "0x4560f000,data=2" in loaded[1]
+    assert "addr=0x45610000" in loaded[5] and "addr=0x45616000" in loaded[9]
+    for invalid in ([],images*17):
+        try:
+            prepare(root,pub,invalid)
+        except ValueError:
+            continue
+        raise AssertionError("invalid catalog length")
     images[1].write_bytes(bytes(116))
     assert (root/"2").read_bytes() == bytes([1])*116
     for missing in (False,True):
